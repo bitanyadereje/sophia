@@ -5,7 +5,7 @@ import { useLanguage } from '../../../context/LanguageContext';
 import { NotesView } from '../../notes/components/NotesView';
 import { loadNotes } from '../../notes/notes.service';
 import { loadUserLibrary, removeBookFromLibrary, updateBookStatus } from '../../library/library.service';
-import { loadDiscussionsWithAuthors, loadSavedPosts, toggleSavePost } from '../../discussions/services/discussion.service';
+import { loadDiscussionTags, loadRepliesByIds, loadSavedPosts, toggleSavePost } from '../../discussions/services/discussion.service';
 import { loadSavedReviews, toggleSaveReview } from '../../reviews/services/reviewInteraction.service';
 import { loadReviews } from '../../reviews/review.service';
 import { loadReviewerProfilesForReviews } from '../../reviews/reviewerProfiles';
@@ -61,9 +61,10 @@ export const SavedView: React.FC<SavedViewProps> = ({
   const savedReviewIds = savedReviewRows.map((row) => row.review_id);
   const { data: savedDiscussionPosts = [] } = useQuery({
     queryKey: ['saved-discussion-posts', savedPostIds],
-    queryFn: async () => (await loadDiscussionsWithAuthors()).filter((post) => savedPostIds.includes(post.id)),
+    queryFn: () => loadRepliesByIds(savedPostIds),
     enabled: savedPostIds.length > 0,
   });
+  const { data: savedPostTags = {} } = useQuery({ queryKey: ['saved-post-tags', savedPostIds], queryFn: () => loadDiscussionTags(savedPostIds), enabled: savedPostIds.length > 0 });
   const { data: savedReviewRecords = [] } = useQuery({
     queryKey: ['saved-review-records', savedReviewIds],
     queryFn: async () => (await loadReviews()).filter((review) => savedReviewIds.includes(review.id)),
@@ -237,7 +238,7 @@ export const SavedView: React.FC<SavedViewProps> = ({
         {/* TABS & SEARCH */}
         <div className="space-y-3 mb-2">
           <div className="flex items-center justify-between border-b border-theme">
-            <nav role="tablist" aria-label="Saved Collections" className="flex items-center gap-6 sm:gap-8 lg:gap-10">
+            <nav role="tablist" aria-label="Saved Collections" className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-8 lg:gap-10">
               <button
                 id="toggle-bookmarks-tab"
                 role="tab"
@@ -362,20 +363,22 @@ export const SavedView: React.FC<SavedViewProps> = ({
         {activeTab === 'bookmarks' && (
           <section id="bookmarks-view-content" aria-label="Saved discussions and reviews" className="space-y-3">
             {savedDiscussionPosts.map((post) => (
-              <article key={`post-${post.id}`} className="flex items-start justify-between gap-4 rounded-xl border border-theme bg-theme-surface p-4">
+              <article key={`post-${post.id}`} className="flex flex-col items-start justify-between gap-3 rounded-xl border border-theme bg-theme-surface p-4 sm:flex-row sm:gap-4">
                 <div className="min-w-0">
                   <button type="button" onClick={() => onNavigateToDiscussion?.(post.id)} className="text-left font-serif font-semibold text-theme-main hover:underline">{post.title || 'Discussion'}</button>
                   <p className="text-xs text-theme-muted">{post.author?.name || post.author?.username || 'Reader'}</p>
+                  {!!savedPostTags[post.id]?.length && <div className="mt-2 flex flex-wrap gap-1">{savedPostTags[post.id].map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>)}</div>}
                   <p className="mt-1 line-clamp-2 text-sm text-theme-body">{post.content}</p>
                 </div>
                 <button type="button" onClick={() => removeSavedPostMutation.mutate(post.id)} className="shrink-0 rounded-lg border border-theme px-3 py-1.5 text-xs text-theme-muted hover:text-red-600">Remove</button>
               </article>
             ))}
             {savedReviewRecords.map((review) => (
-              <article key={`review-${review.id}`} className="flex items-start justify-between gap-4 rounded-xl border border-theme bg-theme-surface p-4">
+              <article key={`review-${review.id}`} className="flex flex-col items-start justify-between gap-3 rounded-xl border border-theme bg-theme-surface p-4 sm:flex-row sm:gap-4">
                 <div className="min-w-0">
                   <button type="button" onClick={() => onNavigateToReview?.(review.id)} className="text-left font-serif font-semibold text-theme-main hover:underline">{review.title || books.find((book) => book.id === review.book_id)?.title || 'Book review'}</button>
                   <p className="text-xs text-theme-muted">{savedReviewAuthors[review.user_id]?.name || savedReviewAuthors[review.user_id]?.username || 'Reader'}</p>
+                  {!!review.tags?.length && <div className="mt-2 flex flex-wrap gap-1">{review.tags.map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>)}</div>}
                   <p className="mt-1 line-clamp-2 text-sm text-theme-body">{review.content}</p>
                 </div>
                 <button type="button" onClick={() => removeSavedReviewMutation.mutate(review.id)} className="shrink-0 rounded-lg border border-theme px-3 py-1.5 text-xs text-theme-muted hover:text-red-600">Remove</button>

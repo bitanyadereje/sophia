@@ -16,6 +16,7 @@ interface BookDetailViewProps {
   onAddQuestion?: (q: Question) => void;
   onAddReply?: (questionId: string, replyText: string) => void;
   onNavigate: (screen: ScreenId) => void;
+  onBack?: () => void;
   onOpenSeminar?: (bookId?: string) => void;
   onShowToast: (msg: string) => void;
 }
@@ -27,6 +28,7 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   onAddNote,
   onAddReview,
   onNavigate,
+  onBack,
   onOpenSeminar,
   onShowToast
 }) => {
@@ -154,10 +156,10 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
     <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-28 md:pb-16 transition-colors duration-200">
       {/* Top Sub-Bar */}
       <div className="sticky top-16 z-30 bg-theme-surface border-b border-theme shadow-xs">
-        <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between">
+        <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
-              onClick={() => onNavigate('colloquium')}
+              onClick={() => onBack ? onBack() : onNavigate('colloquium')}
               className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full bg-theme-subtle hover:bg-theme-muted text-theme-main transition-colors cursor-pointer"
               aria-label={isAmharic ? 'ተመለስ' : 'Back'}
             >

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ScreenId, UserProfile, Book, DialecticComment, Question, Review, Bookmark, ThemeMode } from './types';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -55,7 +55,7 @@ export const App: React.FC = () => {
   const [targetQuestionId, setTargetQuestionId] = useState<string | null>(null);
   const [targetReviewId, setTargetReviewId] = useState<string | null>(null);
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
-  const [previousScreen, setPreviousScreen] = useState<ScreenId>('colloquium');
+  const screenHistory = useRef<ScreenId[]>([]);
 
   // --- GLOBAL DATA LISTS (Passed down to screens) ---
   const [books, setBooks] = useState<Book[]>([]);
@@ -67,6 +67,15 @@ export const App: React.FC = () => {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(INITIAL_BOOKMARKS);
 
   const showToast = (msg: string) => setToastMessage(msg);
+  const navigateScreen = (screen: ScreenId) => {
+    if (screen !== currentScreen) screenHistory.current.push(currentScreen);
+    setCurrentScreen(screen);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const goBack = () => {
+    setCurrentScreen(screenHistory.current.pop() || 'home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // --- AUTH & INITIAL FETCH ---
   const refreshProfile = async (userId: string) => {
@@ -140,34 +149,28 @@ export const App: React.FC = () => {
   // --- NAVIGATION HANDLERS ---
   const handleNavigateToDiscussion = (questionId: string) => {
     setTargetQuestionId(questionId);
-    setCurrentScreen('discussions');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateScreen('discussions');
   };
 
   const handleNavigateToReview = (reviewId: string) => {
     setSelectedReviewId(reviewId);
     setTargetReviewId(reviewId);
-    setCurrentScreen('review-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateScreen('review-detail');
   };
 
   const handleSelectReview = (reviewId: string) => {
     setSelectedReviewId(reviewId);
-    setCurrentScreen('review-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateScreen('review-detail');
   };
 
   const handleSelectBook = (bookId: string) => {
     setSelectedBookId(bookId);
-    setCurrentScreen('book-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateScreen('book-detail');
   };
 
   const handleOpenSeminar = (targetBookId?: string) => {
     if (targetBookId) setSelectedBookId(targetBookId);
-    setPreviousScreen(currentScreen === 'seminar' ? 'colloquium' : currentScreen);
-    setCurrentScreen('seminar');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateScreen('seminar');
   };
 
   // --- PROFILE HANDLERS ---
@@ -295,7 +298,7 @@ export const App: React.FC = () => {
 
       <Header
         currentScreen={currentScreen}
-        onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onNavigate={navigateScreen}
         user={user}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
@@ -315,8 +318,7 @@ export const App: React.FC = () => {
             onNavigate={(s) => {
               if (s === 'discussions') setTargetQuestionId(null);
               if (s === 'reviews') setTargetReviewId(null);
-              setCurrentScreen(s);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              navigateScreen(s);
             }}
             onSelectBook={handleSelectBook}
             onOpenSeminar={handleOpenSeminar}
@@ -331,7 +333,7 @@ export const App: React.FC = () => {
             bookmarks={bookmarks} books={books} initialTab="library" userId={authUserId}
             onAddBookmark={handleAddBookmark} onUpdateBookmark={handleUpdateBookmark} onDeleteBookmark={handleDeleteBookmark}
             onSelectBook={handleSelectBook}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
             onNavigateToDiscussion={handleNavigateToDiscussion}
             onNavigateToReview={handleNavigateToReview}
             onShowToast={showToast}
@@ -343,7 +345,8 @@ export const App: React.FC = () => {
             currentUser={user}
             targetQuestionId={targetQuestionId}
             onClearTargetQuestion={() => setTargetQuestionId(null)}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onBack={goBack}
+            onNavigate={navigateScreen}
             onShowToast={showToast}
           />
         )}
@@ -353,7 +356,7 @@ export const App: React.FC = () => {
             books={books}
             onSelectBook={handleSelectBook}
             onOpenSeminar={handleOpenSeminar}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
             onShowToast={showToast}
           />
         )}
@@ -364,7 +367,8 @@ export const App: React.FC = () => {
             questions={questions} reviews={reviews} currentUser={user}
             onAddReview={handleAddReview}
             onAddReply={() => {}}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
+            onBack={goBack}
             onOpenSeminar={handleOpenSeminar}
             onShowToast={showToast}
           />
@@ -375,8 +379,8 @@ export const App: React.FC = () => {
             book={books.find((b) => b.id === selectedBookId) || books[0]}
             comments={colloquiumComments}
             onAddComment={(c) => setColloquiumComments(prev => [...prev, c])}
-            onBack={() => { setCurrentScreen(previousScreen === 'seminar' ? 'colloquium' : previousScreen); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onBack={goBack}
+            onNavigate={navigateScreen}
             onShowToast={showToast}
           />
         )}
@@ -386,7 +390,7 @@ export const App: React.FC = () => {
             isDetailView={false}
             selectedPathId={selectedPathId}
             onSelectPath={setSelectedPathId}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
             onShowToast={showToast}
             userId={authUserId || ''}
             canCreatePaths={canCreateReadingPaths || false}
@@ -401,7 +405,8 @@ export const App: React.FC = () => {
             isDetailView={true}
             selectedPathId={selectedPathId}
             onSelectPath={setSelectedPathId}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onBack={goBack}
+            onNavigate={navigateScreen}
             onShowToast={showToast}
             userId={authUserId || ''}
             canCreatePaths={canCreateReadingPaths || false}
@@ -427,8 +432,7 @@ export const App: React.FC = () => {
             onNavigate={(s) => {
               if (s === 'reviews') setTargetReviewId(null);
               if (s === 'discussions') setTargetQuestionId(null);
-              setCurrentScreen(s);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              navigateScreen(s);
             }}
             onShowToast={showToast}
           />
@@ -439,8 +443,8 @@ export const App: React.FC = () => {
             review={reviews.find((r) => r.id === (selectedReviewId || targetReviewId)) || reviews[0]}
             currentUser={user}
             book={books.find((b) => b.id === (reviews.find((r) => r.id === (selectedReviewId || targetReviewId))?.book_id))}
-            onBack={() => { setCurrentScreen('reviews'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onBack={goBack}
+            onNavigate={navigateScreen}
             onSelectBook={handleSelectBook}
             onShowToast={showToast}
           />
@@ -455,7 +459,7 @@ export const App: React.FC = () => {
             bookmarks={bookmarks} books={books} initialTab="bookmarks" userId={authUserId}
             onAddBookmark={handleAddBookmark} onUpdateBookmark={handleUpdateBookmark} onDeleteBookmark={handleDeleteBookmark}
             onSelectBook={handleSelectBook}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
             onNavigateToDiscussion={handleNavigateToDiscussion}
             onNavigateToReview={handleNavigateToReview}
             onShowToast={showToast}
@@ -467,7 +471,7 @@ export const App: React.FC = () => {
             user={user}
             onUpdateUser={handleUpdateUser}
             onAvatarUpload={handleAvatarUpload}
-            onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onNavigate={navigateScreen}
             onOpenAuth={() => setIsAuthOpen(true)}
             onSignOut={handleSignOut}
             onShowToast={showToast}
@@ -479,7 +483,7 @@ export const App: React.FC = () => {
 
       <BottomNav
         currentScreen={currentScreen}
-        onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onNavigate={navigateScreen}
         theme={theme}
       />
 
@@ -487,7 +491,7 @@ export const App: React.FC = () => {
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
         books={books} questions={questions} authUserId={authUserId}
-        onNavigate={(s) => { setCurrentScreen(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onNavigate={navigateScreen}
       />
 
       <AuthModal
