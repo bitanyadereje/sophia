@@ -27,12 +27,23 @@ export const loadPendingPaths = async (): Promise<ReadingPath[]> => {
   return (data ?? []) as ReadingPath[];
 };
 
+export const loadMyReadingPaths = async (userId: string): Promise<ReadingPath[]> => {
+  const { data, error } = await supabase.from('reading_paths').select('*').eq('creator_id', userId).order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as ReadingPath[];
+};
+
 export const approvePath = async (pathId: string, adminId: string): Promise<void> => {
   const { error } = await supabase
     .from('reading_paths')
     .update({ status: 'approved', reviewed_by: adminId, reviewed_at: new Date().toISOString() })
     .eq('id', pathId)
     .eq('status', 'pending');
+  if (error) throw error;
+};
+
+export const rejectPath = async (pathId: string, adminId: string, reason: string): Promise<void> => {
+  const { error } = await supabase.from('reading_paths').update({ status: 'rejected', rejection_reason: reason.trim(), reviewed_by: adminId, reviewed_at: new Date().toISOString() }).eq('id', pathId).eq('status', 'pending');
   if (error) throw error;
 };
 

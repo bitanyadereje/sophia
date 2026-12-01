@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bookmark, BookmarkCheck, Plus, X } from 'lucide-react';
 import { Book, Difficulty, ScreenId } from '../../../types';
 import { useLanguage } from '../../../context/LanguageContext';
-import { addBooksToPath, approvePath, createReadingPath, loadPendingPaths, loadReadingPathBooks, loadReadingPaths, loadSavedPaths, toggleSavePath } from '../path.service';
+import { addBooksToPath, approvePath, createReadingPath, loadMyReadingPaths, loadPendingPaths, loadReadingPathBooks, loadReadingPaths, loadSavedPaths, rejectPath, toggleSavePath } from '../path.service';
 
 interface PathsViewProps {
   isDetailView: boolean;
   selectedPathId?: string | null;
   onSelectPath: (pathId: string) => void;
   onNavigate: (screen: ScreenId) => void;
+  onBack?: () => void;
   onShowToast: (msg: string) => void;
   userId: string | null;
   canCreatePaths: boolean;
@@ -23,6 +24,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
   selectedPathId,
   onSelectPath,
   onNavigate,
+  onBack,
   onShowToast,
   userId,
   canCreatePaths,
@@ -33,6 +35,8 @@ export const PathsView: React.FC<PathsViewProps> = ({
   const { isAmharic } = useLanguage();
   const queryClient = useQueryClient();
   const [viewMode, setViewMode] = useState<'public' | 'pending'>('public');
+  const [rejectingPathId, setRejectingPathId] = useState<string | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
   const { data: paths = [], isPending: isPathsPending } = useQuery({
     queryKey: ['paths'],
     queryFn: loadReadingPaths,
@@ -47,16 +51,26 @@ export const PathsView: React.FC<PathsViewProps> = ({
     queryFn: loadPendingPaths,
     enabled: isAdmin && viewMode === 'pending' && !isDetailView,
   });
+  const { data: myPaths = [] } = useQuery({ queryKey: ['my-paths', userId], queryFn: () => loadMyReadingPaths(userId!), enabled: Boolean(userId) });
   const approvePathMutation = useMutation({
     mutationFn: (pathId: string) => approvePath(pathId, userId!),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['pending-paths'] }),
         queryClient.invalidateQueries({ queryKey: ['paths'] }),
+        queryClient.invalidateQueries({ queryKey: ['my-paths', userId] }),
       ]);
       onShowToast('Path approved!');
     },
     onError: () => onShowToast('Could not approve path.'),
+  });
+  const rejectPathMutation = useMutation({
+    mutationFn: ({ pathId, reason }: { pathId: string; reason: string }) => rejectPath(pathId, userId!, reason),
+    onSuccess: async () => {
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['pending-paths'] }), queryClient.invalidateQueries({ queryKey: ['my-paths', userId] })]);
+      setRejectingPathId(null); setRejectionReason(''); onShowToast('Path rejected with feedback.');
+    },
+    onError: () => onShowToast('Could not reject path.'),
   });
   const savedPathIds = new Set(savedPaths.map(({ path_id }) => path_id));
   const savePathMutation = useMutation({
@@ -80,7 +94,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
       return path;
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['paths'] });
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['paths'] }), queryClient.invalidateQueries({ queryKey: ['my-paths', userId] })]);
       setIsCreateModalOpen(false);
       setNewPath({ title: '', description: '', topic: '', difficulty: 'beginner' });
       setSelectedBooks([]);
@@ -140,15 +154,15 @@ export const PathsView: React.FC<PathsViewProps> = ({
       <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-28 md:pb-16 transition-colors duration-200">
         <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12 flex flex-col gap-6">
           {/* Top Bar Navigation */}
-          <div className="flex items-center justify-between border-b border-theme pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-theme pb-4">
             <button
-              onClick={() => onNavigate('paths')}
+              onClick={() => onBack ? onBack() : onNavigate('paths')}
               className="inline-flex items-center gap-1.5 px-3 lg:px-4 py-1.5 lg:py-2 rounded-lg border border-theme bg-theme-surface hover:bg-theme-subtle text-xs sm:text-sm font-serif font-medium text-theme-main transition-colors cursor-pointer shadow-2xs"
             >
               <span className="material-symbols-outlined text-[16px] lg:text-[18px]">arrow_back</span>
               <span>{isAmharic ? 'ሁሉም የንባብ መንገዶች' : 'All Reading Paths'}</span>
             </button>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 onClick={handleToggleFollow}
                 className={`inline-flex items-center gap-1.5 px-3 lg:px-4 py-1.5 lg:py-2 rounded-lg text-xs sm:text-sm font-serif font-semibold transition-all cursor-pointer shadow-2xs ${
@@ -342,13 +356,21 @@ export const PathsView: React.FC<PathsViewProps> = ({
           </div>
 
           {/* Curricula Cards */}
+          {!isAdmin && myPaths.filter((path) => path.status !== 'approved').map((path) => <article key={`submission-${path.id}`} className="rounded-xl border border-theme bg-theme-surface p-4 sm:p-5">
+            <div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${path.status === 'rejected' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}>{path.status === 'rejected' ? 'Rejected' : 'In review'}</span><h2 className="min-w-0 break-words font-serif font-semibold text-theme-main">{path.title}</h2></div>
+            {path.status === 'rejected' && <div className="mt-3 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm"><p className="font-semibold text-red-700 dark:text-red-300">Feedback from the reviewer</p><p className="mt-1 whitespace-pre-wrap break-words text-theme-body">{path.rejection_reason?.trim() || 'No reason was included. Contact an administrator for clarification.'}</p></div>}
+          </article>)}
           <div className="space-y-3 lg:space-y-4">
             {viewMode === 'pending' && isAdmin ? (
               isPendingPathsLoading ? <p className="py-8 text-center text-sm text-theme-muted">Loading pending paths...</p>
                 : pendingPaths.length === 0 ? <p className="py-8 text-center text-sm text-theme-muted">No paths awaiting approval.</p>
-                  : pendingPaths.map((path) => <article key={path.id} className="flex flex-col gap-3 rounded-xl border border-theme bg-theme-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                  : pendingPaths.map((path) => <article key={path.id} className="flex flex-col gap-3 rounded-xl border border-theme bg-theme-surface p-4 sm:p-5">
                     <div className="min-w-0"><span className="text-xs font-semibold uppercase tracking-wider text-theme-accent">{path.topic}</span><h3 className="mt-1 font-serif text-lg font-semibold text-theme-main">{path.title}</h3><p className="mt-1 text-sm text-theme-body">{path.description}</p><p className="mt-2 text-xs text-theme-muted">Difficulty: {path.difficulty || 'Not specified'}</p></div>
-                    <button type="button" disabled={approvePathMutation.isPending || !userId} onClick={() => approvePathMutation.mutate(path.id)} className="shrink-0 rounded-lg bg-theme-main px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{approvePathMutation.isPending ? 'Approving…' : 'Approve'}</button>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                      {rejectingPathId === path.id && <div className="flex min-w-0 flex-1 flex-col gap-2 sm:max-w-md"><textarea rows={2} maxLength={1000} value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} aria-label="Rejection reason" placeholder="Explain what the creator should revise" className="w-full rounded-lg border border-theme bg-theme-app p-2.5 text-sm" /><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => { setRejectingPathId(null); setRejectionReason(''); }} className="min-h-10 rounded-lg px-4 py-2 text-sm text-theme-muted">Cancel</button><button type="button" disabled={!rejectionReason.trim() || rejectPathMutation.isPending} onClick={() => rejectPathMutation.mutate({ pathId: path.id, reason: rejectionReason.trim() })} className="min-h-10 rounded-lg border border-red-500/40 px-4 py-2 text-sm text-red-600 disabled:opacity-50">Confirm rejection</button></div></div>}
+                      {rejectingPathId !== path.id && <button type="button" onClick={() => { setRejectingPathId(path.id); setRejectionReason(''); }} className="min-h-10 rounded-lg border border-theme px-4 py-2 text-sm text-red-600">Reject</button>}
+                      <button type="button" disabled={approvePathMutation.isPending || !userId} onClick={() => approvePathMutation.mutate(path.id)} className="min-h-10 rounded-lg bg-theme-main px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{approvePathMutation.isPending ? 'Approving…' : 'Approve'}</button>
+                    </div>
                   </article>)
             ) : isPathsPending ? (
               <p className="py-8 text-center text-sm text-theme-muted">Loading reading paths...</p>
