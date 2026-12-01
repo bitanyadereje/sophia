@@ -309,12 +309,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                 <span className="text-[10px] uppercase font-bold tracking-wider text-theme-accent bg-theme-accent-light px-2 py-0.5 rounded border border-theme whitespace-nowrap">
                   {book.language}
                 </span>
-                {book.verification_status === 'verified' && (
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-theme-accent bg-theme-accent/10 px-2 py-0.5 rounded border border-theme-accent/20 whitespace-nowrap flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[12px]">verified</span>
-                    <span>{isAmharic ? 'የተረጋገጠ' : 'Verified'}</span>
-                  </span>
-                )}
               </div>
 
               <h1 className="font-serif text-[22px] sm:text-[26px] font-bold text-theme-main leading-tight">

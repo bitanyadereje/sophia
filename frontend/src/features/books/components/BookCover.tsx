@@ -9,6 +9,10 @@ interface BookCoverProps {
   imageClassName?: string;
 }
 
+/**
+ * Default (Night) cloth colors, unchanged.
+ * Light themes override them via --cover-1 ... --cover-5 in cover-colors.css.
+ */
 const CLOTH_SWATCHES = [
   '#4A1E24', // Oxblood burgundy
   '#5A421E', // Burnished ochre
@@ -59,7 +63,8 @@ export const BookCover: React.FC<BookCoverProps> = ({
     );
   }
 
-  const swatch = CLOTH_SWATCHES[hashTitle(label.toLowerCase()) % CLOTH_SWATCHES.length];
+  const slot = hashTitle(label.toLowerCase()) % CLOTH_SWATCHES.length;
+  const swatch = CLOTH_SWATCHES[slot];
   const initials = getInitials(label);
 
   return (
@@ -67,9 +72,11 @@ export const BookCover: React.FC<BookCoverProps> = ({
       role="img"
       aria-label={`Fallback cover for ${label}`}
       style={{
-        backgroundColor: `color-mix(in srgb, ${swatch} 68%, var(--bg-subtle, #191C23))`,
+        // Night: swatch mixed 68% into the subtle background (original look).
+        // Light themes: set --cover-mix to 100% and --cover-N to the deeper tone.
+        backgroundColor: `color-mix(in srgb, var(--cover-${slot + 1}, ${swatch}) var(--cover-mix, 68%), var(--bg-subtle, #191C23))`,
       }}
-      className={`@container relative flex flex-col items-center justify-center overflow-hidden rounded-md border border-theme p-1.5 text-center shadow-xs ${className}`}
+      className={`book-cover-fallback @container relative flex flex-col items-center justify-center overflow-hidden rounded-md border border-theme p-1.5 text-center shadow-xs ${className}`}
     >
       {/* Subtle left book-spine crease */}
       <span
@@ -80,7 +87,7 @@ export const BookCover: React.FC<BookCoverProps> = ({
         style={{
           borderColor: 'color-mix(in srgb, currentColor 55%, transparent)',
         }}
-        className="flex h-full w-full flex-col items-center justify-center gap-1 rounded-[4px] border text-theme-accent px-1.5 py-1.5"
+        className="book-cover-frame flex h-full w-full flex-col items-center justify-center gap-1 rounded-[4px] border text-theme-accent px-1.5 py-1.5"
       >
         <BookOpen
           aria-hidden="true"
@@ -90,12 +97,12 @@ export const BookCover: React.FC<BookCoverProps> = ({
         {/* Monogram initials on small thumbnails (< 72px wide) */}
         <span
           aria-hidden="true"
-          className="@[72px]:hidden font-serif text-[11px] font-semibold tracking-wider text-theme-main leading-none"
+          className="book-cover-label @[72px]:hidden font-serif text-[11px] font-semibold tracking-wider text-theme-main leading-none"
         >
           {initials}
         </span>
         {/* Full title on regular/large covers (>= 72px wide) */}
-        <span className="hidden @[72px]:line-clamp-3 font-serif text-[11px] font-semibold leading-snug text-theme-main break-words">
+        <span className="book-cover-label hidden @[72px]:line-clamp-3 font-serif text-[11px] font-semibold leading-snug text-theme-main break-words">
           {label}
         </span>
       </div>
