@@ -461,8 +461,9 @@ export const App: React.FC = () => {
         {currentScreen === 'seminar' && books.length > 0 && (
           <ColloquiumView
             book={books.find((b) => b.id === selectedBookId) || books[0]}
+            currentUser={user}
             comments={colloquiumComments}
-            onAddComment={(c) => setColloquiumComments(prev => [...prev, c])}
+            onAddComment={(c) => setColloquiumComments((prev) => [...prev, c])}
             onBack={returnToPreviousScreen}
             onNavigate={handleNavigate}
             onShowToast={showToast}
