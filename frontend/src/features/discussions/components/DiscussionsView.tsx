@@ -2,13 +2,15 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Question, QuestionReply, ScreenId, UserProfile } from '../../../types';
 import { useLanguage } from '../../../context/LanguageContext';
-import { createDiscussion, createReply, deleteDiscussion, deleteDiscussionReply, loadDiscussionsWithAuthors, loadDiscussionTopics, loadAllReplies, loadPostLikes, loadSavedPosts, toggleSavePost, togglePostLike, toggleReplyLike, updateDiscussion, updateDiscussionReply } from '../services/discussion.service';
+import { createDiscussion, createReply, deleteDiscussion, deleteDiscussionReply, loadDiscussionsWithAuthors, loadDiscussionTags, loadAllReplies, loadPostLikes, loadSavedPosts, toggleSavePost, togglePostLike, toggleReplyLike, updateDiscussion, updateDiscussionReply } from '../services/discussion.service';
+import { TagPicker } from '../../../components/TagPicker';
 
 interface DiscussionsViewProps {
   currentUser?: UserProfile;
   targetQuestionId?: string | null;
   onClearTargetQuestion?: () => void;
   onNavigate: (screen: ScreenId) => void;
+  onBack?: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -269,6 +271,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   targetQuestionId,
   onClearTargetQuestion,
   onNavigate,
+  onBack,
   onShowToast
 }) => {
   const { t, isAmharic } = useLanguage();
@@ -303,10 +306,10 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     queryKey: discussionsKey,
     queryFn: async () => {
       const posts = await loadDiscussionsWithAuthors();
-      const [allReplies, likes, topicsByPost] = await Promise.all([
+      const [allReplies, likes, tagsByPost] = await Promise.all([
         loadAllReplies(),
         loadPostLikes(posts.map((post) => post.id)),
-        loadDiscussionTopics(posts.map((post) => post.id)),
+        loadDiscussionTags(posts.map((post) => post.id)),
       ]);
       const replyIds = allReplies.map((reply) => reply.id);
       const replyLikeRows = await loadPostLikes(replyIds);
@@ -338,7 +341,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       });
       return posts.map((post) => ({
         ...toQuestion(post, buildReplyTree(post.id)),
-        topic: (topicsByPost[post.id] || 'Reflections') as Question['topic'],
+        topic: (tagsByPost[post.id]?.[0] || 'Reflections') as Question['topic'],
+        tags: tagsByPost[post.id] || [],
         userLiked: likes.some((like) => like.post_id === post.id && like.user_id === currentUser?.id),
         likesCount: likes.filter((like) => like.post_id === post.id).length,
       }));
@@ -413,8 +417,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     onSettled: () => queryClient.invalidateQueries({ queryKey: discussionsKey }),
   });
   const createDiscussionMutation = useMutation({
-    mutationFn: (data: { title: string; body: string; topic: string }) =>
-      createDiscussion(currentUser!.id, data.title, data.body, data.topic),
+    mutationFn: (data: { title: string; body: string; tags: string[] }) =>
+      createDiscussion(currentUser!.id, data.title, data.body, data.tags),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: discussionsKey });
       onShowToast('Question posted!');
@@ -440,16 +444,21 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
-  const [newTopic, setNewTopic] = useState<'Early Texts' | 'Philosophy' | 'Reflections' | 'History'>('Early Texts');
+  const [newTags, setNewTags] = useState<string[]>(['Early Texts']);
 
-  const topics = ['All', 'Early Texts', 'Philosophy', 'Reflections', 'History'];
+  const topics = [...new Set(['All', 'Early Texts', 'Philosophy', 'Reflections', 'History', ...questions.flatMap((question) => question.tags ?? [])])];
 
   useEffect(() => {
-    if (targetQuestionId) {
-      setActiveThreadId(targetQuestionId);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, [targetQuestionId]);
+    if (!targetQuestionId || !questions.length) return;
+    const contains = (replies: QuestionReply[] = []): boolean => replies.some((reply) => reply.id === targetQuestionId || contains(reply.replies));
+    const root = questions.find((question) => question.id === targetQuestionId || contains(question.replies));
+    if (!root) return;
+    setActiveThreadId(root.id);
+    const timer = window.setTimeout(() => {
+      (targetQuestionId === root.id ? document.getElementById(`thread-${root.id}`) : document.getElementById(`comment-${targetQuestionId}`))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [targetQuestionId, questions]);
 
   const toQuestion = useCallback((post: any, replies: QuestionReply[] = []): Question => ({
     id: post.id,
@@ -481,6 +490,11 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   };
 
   const handleBackToFeed = () => {
+    if (targetQuestionId) {
+      onClearTargetQuestion?.();
+      onBack?.();
+      return;
+    }
     setActiveThreadId(null);
     setReplyingTo(null);
     setInlineReplyingId(null);
@@ -589,7 +603,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setEditingQuestion(null);
     setNewTitle('');
     setNewBody('');
-    setNewTopic('Early Texts');
+    setNewTags(['Early Texts']);
     setIsNewQuestionModalOpen(true);
   };
 
@@ -601,7 +615,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setEditingQuestion(q);
     setNewTitle(q.title);
     setNewBody(q.body);
-    setNewTopic(q.topic);
+    setNewTags(q.tags?.length ? q.tags : [q.topic]);
     setIsNewQuestionModalOpen(true);
   };
 
@@ -637,7 +651,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         return;
       }
       try {
-        await updateDiscussion(editingQuestion.id, currentUser.id, newTitle, newBody, newTopic);
+        await updateDiscussion(editingQuestion.id, currentUser.id, newTitle, newBody, newTags);
         await queryClient.invalidateQueries({ queryKey: discussionsKey });
         onShowToast('Discussion updated');
       } catch (error: any) {
@@ -650,7 +664,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         return;
       }
 
-      await createDiscussionMutation.mutateAsync({ title: newTitle, body: newBody, topic: newTopic });
+      await createDiscussionMutation.mutateAsync({ title: newTitle, body: newBody, tags: newTags });
     }
 
     setNewTitle('');
@@ -661,13 +675,14 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
   const sortedAndFilteredQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
-      if (selectedTopic !== 'All' && q.topic !== selectedTopic) return false;
+      if (selectedTopic !== 'All' && !(q.tags ?? [q.topic]).some((tag) => tag.toLocaleLowerCase() === selectedTopic.toLocaleLowerCase())) return false;
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         return (
           q.title.toLowerCase().includes(query) ||
           q.body.toLowerCase().includes(query) ||
-          q.author.toLowerCase().includes(query)
+          q.author.toLowerCase().includes(query) ||
+          (q.tags ?? []).some((tag) => tag.toLocaleLowerCase().includes(query))
         );
       }
       return true;
@@ -693,8 +708,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12 flex flex-col gap-6">
         
        {activeQuestion ? (
-          <div className="flex flex-col gap-6 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between pb-2 border-b border-theme/60">
+          <div id={`thread-${activeQuestion.id}`} className="flex flex-col gap-6 animate-in fade-in duration-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-theme/60">
               <button
                 type="button"
                 onClick={handleBackToFeed}
@@ -706,10 +721,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 <span>{isAmharic ? 'ሁሉም ውይይቶች' : 'All Discussions'}</span>
               </button>
 
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-theme-muted font-sans font-medium">
-                  {activeQuestion.topic}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap gap-1">{(activeQuestion.tags?.length ? activeQuestion.tags : [activeQuestion.topic]).map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>)}</div>
 
                 <button
                   type="button"
@@ -999,8 +1012,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-1">
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {topics.map((topic) => {
                   let label = topic;
                   if (isAmharic) {
@@ -1073,9 +1086,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                           </div>
                         </div>
 
-                        <span className="text-[10px] font-label-md uppercase font-semibold px-2 py-0.5 rounded-full bg-theme-subtle text-theme-accent border border-theme">
-                          {q.topic}
-                        </span>
+                        <div className="flex max-w-[55%] flex-wrap justify-end gap-1">{(q.tags?.length ? q.tags : [q.topic]).map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>)}</div>
                       </div>
 
                       <h3 className="font-serif text-[15px] sm:text-[16px] font-bold text-theme-main leading-snug group-hover:text-theme-accent transition-colors">
@@ -1214,7 +1225,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1.5">
                   {isAmharic ? 'የክፍል ዓይነት' : 'Topic Category'}
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <TagPicker value={newTags} onChange={setNewTags} presets={[]} />
                   {(['Early Texts', 'Philosophy', 'Reflections', 'History'] as const).map((cat) => {
                     let catLabel = cat as string;
                     if (isAmharic) {
@@ -1227,9 +1239,9 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                       <button
                         key={cat}
                         type="button"
-                        onClick={() => setNewTopic(cat)}
-                        className={`py-2 px-2.5 text-xs rounded-lg border text-center transition-all cursor-pointer ${
-                          newTopic === cat
+                        onClick={() => setNewTags(newTags.some((tag) => tag.toLocaleLowerCase() === cat.toLocaleLowerCase()) ? newTags.filter((tag) => tag.toLocaleLowerCase() !== cat.toLocaleLowerCase()) : [...newTags, cat])}
+                        className={`min-h-10 py-2 px-3 text-xs rounded-lg border text-center transition-all cursor-pointer ${
+                          newTags.some((tag) => tag.toLocaleLowerCase() === cat.toLocaleLowerCase())
                             ? 'border-theme-accent bg-theme-accent-light text-theme-accent font-semibold'
                             : 'border-theme bg-theme-subtle text-theme-muted'
                         }`}

@@ -7,6 +7,7 @@ import { loadReviewerProfilesForReviews } from '../reviewerProfiles';
 import { addReviewComment, loadReviewCommentsForReviews } from '../services/reviewComment.service';
 import { loadReviewLikesForReviews, loadSavedReviews, toggleSaveReview, toggleReviewLike } from '../services/reviewInteraction.service';
 import { loadReviews } from '../review.service';
+import { TagPicker } from '../../../components/TagPicker';
 
 interface ReviewerProfile {
   name?: string | null;
@@ -39,6 +40,7 @@ interface ReviewsViewProps {
     content: string;
     rating: number;
     quote?: string | null;
+    tags?: string[];
   }) => Promise<{ ok: boolean; error?: string }>;
 
   onUpdateReview?: (
@@ -223,6 +225,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   const [newRating, setNewRating] = useState(5);
   const [newQuote, setNewQuote] = useState('');
   const [newFullReview, setNewFullReview] = useState('');
+  const [newTags, setNewTags] = useState<string[]>([]);
 
   const selectedBookForForm = books.find(
     (book) => book.id === newBookId
@@ -238,13 +241,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
       .includes(query);
   });
 
-  const traditions = [
-    'All',
-    'Patristic',
-    'Orthodox',
-    'Scholastic',
-    'Soteriology',
-  ];
+  const traditions = [...new Set(['All', 'Patristic', 'Orthodox', 'Scholastic', 'Soteriology', ...feedReviews.flatMap((review) => review.tags ?? [])])];
 
   const isAuthor = (review: Review) =>
     Boolean(authUserId && review.user_id === authUserId);
@@ -347,6 +344,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     setNewRating(5);
     setNewQuote('');
     setNewFullReview('');
+    setNewTags([]);
     setEditingReview(null);
   };
 
@@ -383,6 +381,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     setNewRating(review.rating);
     setNewQuote(review.quote || '');
     setNewFullReview(review.content);
+    setNewTags(review.tags ?? []);
     setIsWriteReviewOpen(true);
   };
 
@@ -416,8 +415,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   };
 
   const filteredReviews = feedReviews.filter((review) => {
-    // Tradition filtering is disabled until reviews have tradition metadata.
-    if (selectedTradition !== 'All') return false;
+    if (selectedTradition !== 'All' && !(review.tags ?? []).some((tag) => tag.toLocaleLowerCase() === selectedTradition.toLocaleLowerCase())) return false;
 
     const query = searchQuery.trim().toLocaleLowerCase();
 
@@ -435,6 +433,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
       profile?.username || '',
       review.quote || '',
       review.content || '',
+      ...(review.tags ?? []),
     ].some((value) => value.toLocaleLowerCase().includes(query));
   });
 
@@ -500,6 +499,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
       quote: newQuote.trim() || null,
       content,
       title: null,
+      tags: newTags,
     };
 
     if (editingReview) {
@@ -604,7 +604,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
           className="w-full bg-theme-surface border border-theme rounded-full px-4 py-2.5 text-sm text-theme-main placeholder:text-theme-subtle focus:outline-none focus:border-theme-accent"
         />
 
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center gap-2">
           {traditions.map((tradition) => (
             <button
               key={tradition}
@@ -781,6 +781,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
                       </span>
                     </div>
 
+                    {!!review.tags?.length && <div className="mb-2 flex flex-wrap gap-1.5">{review.tags.map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-2.5 py-1 text-[11px] text-theme-accent">{tag}</span>)}</div>}
                     {book?.author_name && (
                       <p className="text-xs text-theme-muted font-serif">
                         {isAmharic ? 'ደራሲ፦ ' : 'By '}{book.author_name}
@@ -1140,6 +1141,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
                 <label className="block text-xs font-semibold text-theme-muted mb-1">
                   {isAmharic ? 'ዝርዝር ዳሰሳ' : 'Detailed review'} *
                 </label>
+                <TagPicker value={newTags} onChange={setNewTags} presets={['Patristic', 'Orthodox', 'Scholastic', 'Soteriology']} />
                 <textarea
                   rows={5}
                   required

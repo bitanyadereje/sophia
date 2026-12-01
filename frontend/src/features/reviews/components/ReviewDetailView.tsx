@@ -246,7 +246,7 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
         {isPending && <div className="py-6 text-center text-theme-muted">Loading review details…</div>}
 
         {/* Top Navigation & Actions */}
-        <div className="flex items-center justify-between gap-4 border-b border-theme pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-theme pb-4">
           <button
             onClick={onBack}
             className="inline-flex items-center gap-2 text-sm font-sans font-medium text-theme-muted hover:text-theme-main transition-colors cursor-pointer group"
@@ -337,6 +337,7 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
               </span>
             </div>
           </div>
+          {!!review.tags?.length && <div className="flex flex-wrap gap-2">{review.tags.map((tag) => <span key={tag} className="rounded-full border border-theme bg-theme-subtle px-3 py-1 text-xs text-theme-accent">{tag}</span>)}</div>}
 
           {/* Book Banner */}
           {book && (
@@ -395,7 +396,7 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
 
         {/* Comments Section */}
         <section className="bg-theme-surface border border-theme rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="flex items-center justify-between border-b border-theme/60 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-theme/60 pb-4">
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-theme-accent text-[20px]">forum</span>
               <h3 className="font-serif text-base sm:text-lg font-bold text-theme-main">

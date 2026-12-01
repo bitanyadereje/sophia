@@ -1,10 +1,13 @@
 import { supabase } from '../../lib/supabase';
 import { Review, UserProfile } from '../../types';
+import { loadContentTags, saveContentTags } from '../../lib/contentTags';
 
 export const loadReviews = async (): Promise<Review[]> => {
   const { data, error } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
   if (error) throw error;
-  return (data ?? []) as Review[];
+  const reviews = (data ?? []) as Review[];
+  const tags = await loadContentTags('review_tags', 'review_id', reviews.map(({ id }) => id));
+  return reviews.map((review) => ({ ...review, tags: tags[review.id] ?? [] }));
 };
 
 export const mapReviewMutationError = (error: any): string => {
@@ -14,10 +17,12 @@ export const mapReviewMutationError = (error: any): string => {
   return error?.message || 'Unexpected database error.';
 };
 
-export const createReview = async (userId: string, review: Pick<Review, 'book_id' | 'content' | 'rating' | 'quote'> & { title?: string | null }) => {
-  const { data, error } = await supabase.from('reviews').insert({ user_id: userId, ...review }).select('*').single();
+export const createReview = async (userId: string, review: Pick<Review, 'book_id' | 'content' | 'rating' | 'quote'> & { title?: string | null; tags?: string[] }) => {
+  const { tags = [], ...reviewData } = review;
+  const { data, error } = await supabase.from('reviews').insert({ user_id: userId, ...reviewData }).select('*').single();
   if (error) throw error;
-  return data as Review;
+  await saveContentTags('review_tags', 'review_id', data.id, tags);
+  return { ...data, tags } as Review;
 };
 
 export const updateReview = async (id: string, userId: string, updated: Partial<Review>) => {
@@ -30,7 +35,8 @@ export const updateReview = async (id: string, userId: string, updated: Partial<
   };
   const { data, error } = await supabase.from('reviews').update(patch).eq('id', id).eq('user_id', userId).select('*').single();
   if (error) throw error;
-  return data as Review;
+  if (updated.tags) await saveContentTags('review_tags', 'review_id', id, updated.tags);
+  return { ...data, tags: updated.tags } as Review;
 };
 
 export const deleteReview = async (id: string, userId: string) => {

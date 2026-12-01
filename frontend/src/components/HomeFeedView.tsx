@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Book, Review, ScreenId, UserProfile } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { loadUserLibrary, updateBookStatus } from '../features/library/library.service';
-import { loadDiscussionsWithAuthors, loadAllReplies, loadDiscussionTopics } from '../features/discussions/services/discussion.service';
+import { loadDiscussionsWithAuthors, loadAllReplies, loadDiscussionTags } from '../features/discussions/services/discussion.service';
 import { loadReviews } from '../features/reviews/review.service';
 import { loadReviewerProfilesForReviews } from '../features/reviews/reviewerProfiles';
 
@@ -97,15 +97,15 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         loadAllReplies(),
         loadReviews(),
       ]);
-      const [topics, reviewerProfiles] = await Promise.all([
-        loadDiscussionTopics(posts.map((post) => post.id)),
+      const [tags, reviewerProfiles] = await Promise.all([
+        loadDiscussionTags(posts.map((post) => post.id)),
         loadReviewerProfilesForReviews(reviews),
       ]);
       const discussionInsights: HomeInsight[] = posts.map((post) => ({
         id: post.id,
         kind: 'discussion',
         title: post.title || post.content,
-        meta: `${topics[post.id] || 'Discussion'} · ${replies.filter((reply) => reply.parent_id === post.id).length} replies`,
+        meta: `${tags[post.id]?.join(', ') || 'Discussion'} · ${replies.filter((reply) => reply.parent_id === post.id).length} replies`,
         createdAt: post.created_at,
       }));
       const reviewInsights: HomeInsight[] = reviews.map((review: Review) => {

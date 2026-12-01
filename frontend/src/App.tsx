@@ -244,7 +244,7 @@ export const App: React.FC = () => {
       const newReview = await createReview(authUserId, {
         book_id: book.id, 
         title: data.reviewTitle ?? (data.book_id ? data.title ?? null : null),
-        content: data.content, rating: data.rating, quote: data.quote || null,
+        content: data.content, rating: data.rating, quote: data.quote || null, tags: data.tags || [],
       });
       
       setReviews((previous) => [newReview, ...previous]);

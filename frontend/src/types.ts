@@ -102,6 +102,7 @@ export interface Review {
   quote: string | null;
   created_at: string;
   updated_at: string;
+  tags?: string[];
 }
 
 export interface ReviewComment {
@@ -266,6 +267,7 @@ export interface Question {
   bookId?: string;
   bookTitle?: string;
   chapter?: string;
+  tags?: string[];
 }
 
 export interface ReadingStation {
