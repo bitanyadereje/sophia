@@ -42,6 +42,30 @@ const formatEditorialDate = (iso?: string): string => {
   });
 };
 
+const extractAuthor = (row: any, fallbackName = 'Reader', fallbackAvatar = '') => {
+  const profile = Array.isArray(row?.author)
+    ? row.author[0]
+    : row?.author ??
+      (Array.isArray(row?.profiles) ? row.profiles[0] : row?.profiles) ??
+      {};
+
+  const name =
+    profile?.name ||
+    profile?.full_name ||
+    profile?.display_name ||
+    profile?.username ||
+    row?.author_name ||
+    fallbackName;
+
+  const avatar =
+    profile?.avatar_url ||
+    profile?.avatar ||
+    row?.author_avatar ||
+    fallbackAvatar;
+
+  return { name, avatar };
+};
+
 const AvatarWithFallback: React.FC<{
   src?: string;
   name: string;
@@ -423,20 +447,29 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const { isSaved, toggle: toggleSave } = useBookmarks(currentUser?.id, 'post', onShowToast);
 
   const toQuestion = React.useCallback(
-    (post: any, replies: QuestionReply[] = []): Question => ({
-      id: post.id,
-      author: post.author?.name || 'Reader',
-      authorAvatar: post.author?.avatar_url || '',
-      timeAgo: formatEditorialDate(post.created_at),
-      createdAt: post.created_at,
-      topic: (post.topic || 'Reflections') as Question['topic'],
-      title: post.title || 'Discussion',
-      body: post.content || '',
-      repliesCount: Number(post.reply_count ?? replies.length),
-      likesCount: Number(post.like_count ?? post.likesCount ?? 0),
-      replies,
-    }),
-    []
+    (post: any, replies: QuestionReply[] = []): Question => {
+      const isCurrentUserPost = Boolean(currentUser?.id && post?.user_id === currentUser.id);
+      const { name, avatar } = extractAuthor(
+        post,
+        isCurrentUserPost ? currentUser?.name || 'Reader' : 'Reader',
+        isCurrentUserPost ? currentUser?.avatar || '' : ''
+      );
+
+      return {
+        id: post.id,
+        author: name,
+        authorAvatar: avatar,
+        timeAgo: formatEditorialDate(post.created_at),
+        createdAt: post.created_at,
+        topic: (post.topic || 'Reflections') as Question['topic'],
+        title: post.title || 'Discussion',
+        body: post.content || '',
+        repliesCount: Number(post.reply_count ?? replies.length),
+        likesCount: Number(post.like_count ?? post.likesCount ?? 0),
+        replies,
+      };
+    },
+    [currentUser?.avatar, currentUser?.id, currentUser?.name]
   );
 
   const {
@@ -567,6 +600,13 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: discussionsKey });
       const previous = queryClient.getQueryData(discussionsKey);
+      if (activeThreadId) {
+        updateFeed((question) =>
+          question.id === activeThreadId
+            ? { ...question, repliesCount: Math.max(0, question.repliesCount - 1) }
+            : question
+        );
+      }
       return { previous };
     },
     onError: (_error, _id, context) => {
@@ -586,7 +626,20 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
           ? {
               ...old,
               pages: old.pages.map((page: Question[], index: number) =>
-                index === 0 ? [toQuestion({ ...created, topic: variables.topic }), ...page] : page
+                index === 0
+                  ? [
+                      toQuestion({
+                        ...created,
+                        topic: variables.topic,
+                        user_id: currentUser?.id,
+                        author: {
+                          name: currentUser?.name || 'Reader',
+                          avatar_url: currentUser?.avatar || '',
+                        },
+                      }),
+                      ...page,
+                    ]
+                  : page
               ),
             }
           : old
@@ -631,16 +684,25 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     );
 
     const build = (parentId: string): QuestionReply[] =>
-      (byParent.get(parentId) ?? []).map((reply) => ({
-        id: reply.id,
-        author: reply.author?.name || 'Reader',
-        authorAvatar: reply.author?.avatar_url || '',
-        timeAgo: formatEditorialDate(reply.created_at),
-        text: reply.content,
-        likesCount: reply.like_count,
-        userLiked: likedReplies[reply.id] ?? threadLikedIds.has(reply.id),
-        replies: build(reply.id),
-      }));
+      (byParent.get(parentId) ?? []).map((reply: any) => {
+        const isCurrentUserReply = Boolean(currentUser?.id && reply?.user_id === currentUser.id);
+        const { name, avatar } = extractAuthor(
+          reply,
+          isCurrentUserReply ? currentUser?.name || 'Reader' : 'Reader',
+          isCurrentUserReply ? currentUser?.avatar || '' : ''
+        );
+
+        return {
+          id: reply.id,
+          author: name,
+          authorAvatar: avatar,
+          timeAgo: formatEditorialDate(reply.created_at),
+          text: reply.content,
+          likesCount: reply.like_count,
+          userLiked: likedReplies[reply.id] ?? threadLikedIds.has(reply.id),
+          replies: build(reply.id),
+        };
+      });
 
     const rootReplies = activeThreadId ? build(activeThreadId) : [];
 
@@ -648,7 +710,16 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       return [...rootReplies].sort((a, b) => (b.likesCount || 0) - (a.likesCount || 0));
     }
     return [...rootReplies].reverse();
-  }, [activeThreadId, likedReplies, threadData, threadLikedIds, threadSort]);
+  }, [
+    activeThreadId,
+    currentUser?.avatar,
+    currentUser?.id,
+    currentUser?.name,
+    likedReplies,
+    threadData,
+    threadLikedIds,
+    threadSort,
+  ]);
 
   const discussionParticipants = useMemo(() => {
     if (!activeQuestion) return [];
@@ -937,16 +1008,23 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     });
 
     const createdAtTime = (question: Question) => {
-      const timestamp = question.createdAt ? Date.parse(question.createdAt) : 0;
+      const rawDate = question.createdAt || question.timeAgo;
+      const timestamp = rawDate ? Date.parse(rawDate) : 0;
       return Number.isFinite(timestamp) ? timestamp : 0;
     };
 
+    const replyCountOf = (question: Question) =>
+      Math.max(Number(question.repliesCount ?? 0), countAllReplies(question.replies));
+
     return [...filtered].sort((a, b) => {
-      const recentFirst = createdAtTime(b) - createdAtTime(a);
+      const recentFirst =
+        createdAtTime(b) - createdAtTime(a) || String(b.id).localeCompare(String(a.id));
+
       if (sortBy === 'discussed') {
-        const replyDifference = countAllReplies(b.replies) - countAllReplies(a.replies);
+        const replyDifference = replyCountOf(b) - replyCountOf(a);
         return replyDifference || recentFirst;
       }
+
       return recentFirst;
     });
   }, [questions, selectedTopic, searchQuery, sortBy]);
@@ -1428,7 +1506,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   </span>
                   <span>{isAmharic ? 'የመጽሐፍ ሴሚናሮች' : 'Book Seminars'}</span>
                   <span className="material-symbols-outlined text-[13px] text-theme-subtle group-hover:text-theme-main transition-colors">
-                    arrow_forward
+                    {/* arrow_forward */}
                   </span>
                 </button>
               </div>

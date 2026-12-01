@@ -16,7 +16,6 @@ export const BookDiscussionsDirectory: React.FC<BookDiscussionsDirectoryProps> =
   onSelectBook,
   onOpenSeminar,
   onNavigate,
-  onShowToast
 }) => {
   const { isAmharic } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
@@ -31,8 +30,6 @@ export const BookDiscussionsDirectory: React.FC<BookDiscussionsDirectoryProps> =
     }
   };
 
-  // Filter options map to the `language` field for now
-  // (real tradition filter will come when we join the traditions table)
   const filterOptions = ['All', 'en', 'am', 'gez'];
 
   const filterLabel = (key: string) => {
@@ -97,9 +94,6 @@ export const BookDiscussionsDirectory: React.FC<BookDiscussionsDirectoryProps> =
                 forum
               </span>
               <span className="leading-none">{isAmharic ? 'የማህበረሰብ ጥያቄዎች' : 'Community Q&A'}</span>
-              <span className="material-symbols-outlined text-[14px] text-theme-subtle group-hover:text-theme-main transition-colors leading-none flex items-center">
-                arrow_forward
-              </span>
             </button>
           </div>
         </div>
@@ -178,75 +172,47 @@ export const BookDiscussionsDirectory: React.FC<BookDiscussionsDirectoryProps> =
             {filteredBooks.map((book) => (
               <div
                 key={book.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleEnterSeminar(book.id)}
-                className="group bg-theme-surface rounded-xl border border-theme p-4 sm:p-5 flex flex-col justify-between hover:border-theme-accent/50 hover:shadow-md transition-all duration-200 cursor-pointer text-left"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleEnterSeminar(book.id);
+                  }
+                }}
+                className="group relative bg-theme-surface rounded-xl border border-[#c8a256]/25 p-4 sm:p-5 flex gap-3.5 items-start text-left cursor-pointer transform-gpu transition-all duration-300 ease-out hover:-translate-y-1 hover:border-[#dfba69] hover:bg-gradient-to-br hover:from-theme-surface hover:to-[#dfba69]/[0.07] hover:shadow-[0_12px_28px_-6px_rgba(200,162,86,0.28),0_4px_12px_-2px_rgba(223,186,105,0.18)] active:translate-y-0 focus-visible:outline-none focus-visible:border-[#dfba69] focus-visible:shadow-[0_12px_28px_-6px_rgba(200,162,86,0.28)]"
               >
-                <div className="flex gap-3.5 items-start">
-                  <BookCover book={book} className="h-22 w-16 sm:h-24 sm:w-18 flex-shrink-0" imageClassName="group-hover:scale-105 transition-transform duration-300" />
+                <BookCover
+                  book={book}
+                  className="h-22 w-16 sm:h-24 sm:w-18 flex-shrink-0 transition-shadow duration-300 group-hover:shadow-[0_8px_18px_-4px_rgba(200,162,86,0.35)]"
+                  imageClassName="group-hover:scale-105 transition-transform duration-300"
+                />
 
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-theme-accent bg-theme-accent-light px-1.5 py-0.5 rounded border border-theme whitespace-nowrap">
-                        {book.language}
+                <div className="flex flex-col min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-theme-accent bg-theme-accent-light px-1.5 py-0.5 rounded border border-[#c8a256]/30 whitespace-nowrap">
+                      {book.language}
+                    </span>
+                    {book.page_count != null && (
+                      <span className="text-[10px] text-theme-muted whitespace-nowrap">
+                        {book.page_count} {isAmharic ? 'ገጾች' : 'pages'}
                       </span>
-                      {book.page_count != null && (
-                        <span className="text-[10px] text-theme-muted whitespace-nowrap">
-                          {book.page_count} {isAmharic ? 'ገጾች' : 'pages'}
-                        </span>
-                      )}
-                    </div>
+                    )}
+                  </div>
 
-                    <h3 className="font-serif text-[15px] sm:text-base font-bold text-theme-main leading-snug group-hover:text-theme-accent transition-colors line-clamp-1">
-                      {book.title}
-                    </h3>
-                    <p className="text-xs text-theme-muted mt-0.5 truncate">
-                      {book.author_name}
+                  <h3 className="font-serif text-[15px] sm:text-base font-bold text-theme-main leading-snug group-hover:text-[#dfba69] transition-colors line-clamp-1">
+                    {book.title}
+                  </h3>
+                  <p className="text-xs text-theme-muted mt-0.5 truncate">
+                    {book.author_name}
+                  </p>
+
+                  {book.description && (
+                    <p className="text-[11px] text-theme-body line-clamp-2 mt-1.5 leading-relaxed">
+                      {book.description}
                     </p>
-
-                    {book.description && (
-                      <p className="text-[11px] text-theme-body line-clamp-2 mt-1.5 leading-relaxed">
-                        {book.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-theme flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-[11px] text-theme-muted">
-                    {book.verification_status === 'verified' && (
-                      <span className="flex items-center gap-0.5 text-theme-accent">
-                        <span className="material-symbols-outlined text-[13px]">verified</span>
-                        <span>{isAmharic ? 'የተረጋገጠ' : 'Verified'}</span>
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {onSelectBook && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectBook(book.id);
-                        }}
-                        className="text-[11px] text-theme-muted hover:text-theme-main hover:underline cursor-pointer transition-colors"
-                        title={isAmharic ? 'የጥራዝ ዝርዝር እይ' : 'View volume details'}
-                      >
-                        {isAmharic ? 'ዝርዝር' : 'Details'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleEnterSeminar(book.id);
-                      }}
-                      className="text-[11px] font-semibold text-theme-accent flex items-center gap-0.5 hover:underline cursor-pointer group-hover:translate-x-0.5 transition-transform"
-                    >
-                      <span>{isAmharic ? 'የሴሚናር ክፍል' : 'Seminar Room'}</span>
-                      <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
-                    </button>
-                  </div>
+                  )}
                 </div>
               </div>
             ))}
