@@ -98,7 +98,7 @@ export const loadProfileContributions = async (
       .from('library_books')
       .select('book_id', { count: 'exact', head: true })
       .eq('user_id', userId)
-      .eq('status', 'completed'),
+      .eq('status', 'finished'),
     supabase
       .from('reviews')
       .select('id', { count: 'exact', head: true })

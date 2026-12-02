@@ -5,6 +5,7 @@ import { THEMES_LIST } from '../../../data/themes';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { useLanguage } from '../../../context/LanguageContext';
 import { supabase } from '../../../lib/supabase';
+import { loadUserLibrary } from '../../library/library.service';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -39,6 +40,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSetTheme,
 }) => {
   const { language, setLanguage, t, isAmharic } = useLanguage();
+  const { data: userLibrary = [], isPending: isLibraryPending } = useQuery({
+    queryKey: ['library', user.id],
+    queryFn: () => loadUserLibrary(user.id),
+    enabled: Boolean(user.id),
+  });
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [editName, setEditName] = useState(user.name);
   const [editTitle, setEditTitle] = useState(user.title);
@@ -72,18 +78,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     queryFn: async () => {
       const [
         authRes,
-        completedRes,
         reviewsRes,
         discussionsRes,
         pathsRes,
         notesCountRes,
       ] = await Promise.all([
         supabase.auth.getUser(),
-        supabase
-          .from('library_books')
-          .select('book_id', { count: 'exact', head: true })
-          .eq('user_id', user.id)
-          .eq('status', 'completed'),
         supabase
           .from('reviews')
           .select('id, title, content, rating, status, created_at, book:books(title)')
@@ -113,7 +113,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       return {
         email: authRes.data?.user?.email ?? '',
-        booksCompleted: completedRes.count ?? 0,
         reviewsPublished: publishedReviewsCount,
         discussionsCount: discussions.length,
         pathsCurated: paths.length,
@@ -369,7 +368,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-theme">
             <div className="bg-theme-subtle rounded-xl p-3 text-center border border-theme">
               <span className="font-serif text-xl sm:text-2xl font-bold text-theme-main block">
-                {isStatsPending ? '—' : contributionData?.booksCompleted ?? 0}
+                {isLibraryPending ? '—' : userLibrary.filter((entry) => entry.status === 'finished').length}
               </span>
               <span className="text-[10px] font-label-md uppercase tracking-wider text-theme-subtle">
                 {isAmharic ? 'የተጠናቀቁ መጻሕፍት' : 'Books Completed'}
