@@ -521,9 +521,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               {greeting}
             </h1>
           </div>
-          <span className="text-base font-serif italic text-theme-muted">
-            {isAmharic ? 'እምነት ማስተዋልን ይሻል (Faith seeking understanding)' : 'Faith seeking understanding'}
-          </span>
         </header>
 
         {/* READING + PATH */}
