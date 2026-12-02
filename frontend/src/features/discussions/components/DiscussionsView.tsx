@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Question, QuestionReply, ScreenId, UserProfile } from '../../../types';
 import { useLanguage } from '../../../context/LanguageContext';
 import {
@@ -420,7 +421,6 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
 export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   currentUser,
   targetQuestionId,
-  onClearTargetQuestion,
   onNavigate,
   onShowToast,
 }) => {
@@ -428,7 +428,10 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const queryClient = useQueryClient();
   const discussionsKey = ['discussion-feed'] as const;
 
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(targetQuestionId || null);
+  // The open thread comes from the URL (/discussions/:id), passed down as targetQuestionId
+  const navigate = useNavigate();
+  const location = useLocation();
+  const activeThreadId = targetQuestionId || null;
 
   // Feed Search & Filter state
   const [selectedTopic, setSelectedTopic] = useState<string>('All');
@@ -645,7 +648,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
           : old
       );
       onShowToast('Question posted!');
-      setActiveThreadId(created.id);
+      navigate(`/discussions/${created.id}`, { state: { fromList: true } });
       setNewTitle('');
       setNewBody('');
       setEditingQuestion(null);
@@ -668,12 +671,14 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
   const topics = ['All', 'Early Texts', 'Philosophy', 'Reflections', 'History'];
 
+  // Reset thread UI whenever the open thread changes (including browser Back/Forward)
   useEffect(() => {
-    if (targetQuestionId) {
-      setActiveThreadId(targetQuestionId);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, [targetQuestionId]);
+    setInlineReplyingId(null);
+    setThreadReplyInput('');
+    setComposerOpen(false);
+    setThreadMenuOpen(false);
+    setConfirmThreadDelete(false);
+  }, [activeThreadId]);
 
   const activeQuestion = questions.find((q) => q.id === activeThreadId);
 
@@ -767,24 +772,13 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   };
 
   const handleOpenThread = (id: string) => {
-    setActiveThreadId(id);
-    setInlineReplyingId(null);
-    setThreadReplyInput('');
-    setComposerOpen(false);
-    setThreadMenuOpen(false);
-    setConfirmThreadDelete(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate(`/discussions/${id}`, { state: { fromList: !activeThreadId } });
   };
 
   const handleBackToFeed = () => {
-    setActiveThreadId(null);
-    setInlineReplyingId(null);
-    setThreadReplyInput('');
-    setComposerOpen(false);
-    setThreadMenuOpen(false);
-    setConfirmThreadDelete(false);
-    if (onClearTargetQuestion) onClearTargetQuestion();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const cameFromList = (location.state as { fromList?: boolean } | null)?.fromList;
+    if (cameFromList) navigate(-1);
+    else navigate('/discussions', { replace: true });
   };
 
   const handleOpenComposer = () => {

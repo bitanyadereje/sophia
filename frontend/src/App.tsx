@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate, matchPath } from 'react-router-dom';
 import { ScreenId, UserProfile, DialecticComment, Question, Review, ThemeMode } from './types';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -19,6 +20,41 @@ import { supabase } from './lib/supabase';
 import { AdminDashboard } from './features/admin';
 import { loadUserLibrary } from './features/library/library.service';
 import { loadActiveUserPath } from './features/reading-paths/path.service';
+
+// ============================================================
+// URL <-> screen mapping
+// ============================================================
+const SCREEN_PATHS: Partial<Record<ScreenId, string>> = {
+  home: '/',
+  library: '/library',
+  bookmarks: '/bookmarks',
+  discussions: '/discussions',
+  colloquium: '/book-discussions',
+  paths: '/paths',
+  reviews: '/reviews',
+  notes: '/notes',
+  profile: '/profile',
+};
+
+function parseLocation(pathname: string): { screen: ScreenId; id: string | null } {
+  const seminar = matchPath('/books/:id/discussion', pathname);
+  if (seminar) return { screen: 'seminar', id: seminar.params.id ?? null };
+
+  const book = matchPath('/books/:id', pathname);
+  if (book) return { screen: 'book-detail', id: book.params.id ?? null };
+
+  const path = matchPath('/paths/:id', pathname);
+  if (path) return { screen: 'path-detail', id: path.params.id ?? null };
+
+  const review = matchPath('/reviews/:id', pathname);
+  if (review) return { screen: 'review-detail', id: review.params.id ?? null };
+
+  const discussion = matchPath('/discussions/:id', pathname);
+  if (discussion) return { screen: 'discussions', id: discussion.params.id ?? null };
+
+  const entry = Object.entries(SCREEN_PATHS).find(([, p]) => p === pathname);
+  return { screen: (entry?.[0] as ScreenId) ?? 'home', id: null };
+}
 
 // ============================================================
 // Empty defaults
@@ -43,9 +79,19 @@ const EMPTY_REVIEWS: Review[] = [];
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
 
-  // --- GLOBAL STATE (Routing, Auth, Theme) ---
-  const [currentScreen, setCurrentScreen] = useState<ScreenId>('home');
-  const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.pathname === '/admin');
+  // --- ROUTING (URL is the source of truth) ---
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { screen: currentScreen, id: routeId } = parseLocation(location.pathname);
+
+  const isAdminRoute = location.pathname === '/admin';
+  const selectedBookId =
+    routeId && (currentScreen === 'book-detail' || currentScreen === 'seminar') ? routeId : '';
+  const selectedPathId = currentScreen === 'path-detail' ? routeId : null;
+  const selectedReviewId = currentScreen === 'review-detail' ? routeId : null;
+  const targetQuestionId = currentScreen === 'discussions' ? routeId : null;
+
+  // --- GLOBAL STATE (Auth, Theme) ---
   const [theme, setTheme] = useState<ThemeMode>(INITIAL_USER.themePreference || 'dark');
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
@@ -55,13 +101,8 @@ export const App: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
-  // --- ROUTING TARGETS ---
-  const [selectedBookId, setSelectedBookId] = useState<string>('');
-  const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
-  const [targetQuestionId, setTargetQuestionId] = useState<string | null>(null);
+  // --- TARGETS (not part of the URL) ---
   const [targetReviewId, setTargetReviewId] = useState<string | null>(null);
-  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
-  const [backStack, setBackStack] = useState<ScreenId[]>([]);
 
   // --- SERVER DATA VIA TANSTACK QUERY (Deduplicated & Cached) ---
   const { data: books = [] } = useQuery({
@@ -117,13 +158,15 @@ export const App: React.FC = () => {
   const canCreateReadingPaths = Boolean(authUserId);
   const isGuestLanding = !isAdminRoute && !isAuthLoading && !authUserId && currentScreen === 'home';
 
+  const selectedBook = books.find((b) => b.id === selectedBookId);
+
   // --- FEATURE STATE ---
   const [questions] = useState<Question[]>(INITIAL_QUESTIONS);
   const [colloquiumComments, setColloquiumComments] = useState<DialecticComment[]>(INITIAL_COLLOQUIUM_COMMENTS);
 
   const showToast = (msg: string) => setToastMessage(msg);
 
-  // --- BROWSER SIDE EFFECTS (Auth listener, URL popstate, Theme DOM, Toast timer) ---
+  // --- BROWSER SIDE EFFECTS (Auth listener, Theme DOM, Toast timer, Scroll) ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (error) console.error('Failed to load auth session:', error);
@@ -145,16 +188,13 @@ export const App: React.FC = () => {
     };
   }, [queryClient]);
 
+  // Scroll to top whenever the screen changes (replaces the per-handler scrollTo calls)
   useEffect(() => {
-    const onPopState = () => setIsAdminRoute(window.location.pathname === '/admin');
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+    window.scrollTo({ top: 0 });
+  }, [location.pathname]);
 
   const leaveAdmin = () => {
-    window.history.pushState({}, '', '/');
-    setIsAdminRoute(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate('/');
   };
 
   useEffect(() => {
@@ -178,61 +218,56 @@ export const App: React.FC = () => {
   }, [toastMessage]);
 
   // --- NAVIGATION HANDLERS ---
+  // Go back to the real previous history entry, or home if the user landed here directly.
   const returnToPreviousScreen = () => {
-    const destination = backStack[backStack.length - 1] ?? 'home';
-    setBackStack((stack) => stack.slice(0, -1));
-    setCurrentScreen(destination);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (location.key !== 'default') navigate(-1);
+    else navigate('/', { replace: true });
   };
 
-  const rememberCurrentScreen = () => setBackStack((stack) => [...stack, currentScreen]);
+  // Detail screens (book-detail, path-detail, review-detail, seminar) are reached through
+  // the select handlers below, so they have no entry in SCREEN_PATHS and do nothing here.
+  // Set briefly when a specific discussion was just selected, so a follow-up
+  // onNavigate('discussions') call from a child doesn't send the user to the list.
+  const pendingDiscussionRef = useRef<string | null>(null);
 
   const handleNavigate = (screen: ScreenId) => {
-    if (screen === 'book-detail' || screen === 'review-detail' || screen === 'path-detail' || screen === 'seminar') {
-      rememberCurrentScreen();
-    }
-    if (screen === 'discussions') setTargetQuestionId(null);
-    if (screen === 'reviews') {
-      setTargetReviewId(null);
-      setSelectedReviewId(null);
-    }
-    setCurrentScreen(screen);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (screen === 'discussions' && pendingDiscussionRef.current) return;
+    if (screen === 'reviews') setTargetReviewId(null);
+    const path = SCREEN_PATHS[screen];
+    if (path && path !== location.pathname) navigate(path);
   };
 
   const handleNavigateToDiscussion = (questionId: string) => {
-    setTargetQuestionId(questionId);
-    setCurrentScreen('discussions');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate(`/discussions/${questionId}`);
+  };
+
+  const handleSelectDiscussion = (questionId: string) => {
+    pendingDiscussionRef.current = questionId;
+    window.setTimeout(() => {
+      pendingDiscussionRef.current = null;
+    }, 500);
+    navigate(`/discussions/${questionId}`);
   };
 
   const handleNavigateToReview = (reviewId: string) => {
-    setSelectedReviewId(reviewId);
-    setTargetReviewId(reviewId);
-    rememberCurrentScreen();
-    setCurrentScreen('review-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate(`/reviews/${reviewId}`);
   };
 
   const handleSelectReview = (reviewId: string) => {
-    setSelectedReviewId(reviewId);
-    rememberCurrentScreen();
-    setCurrentScreen('review-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate(`/reviews/${reviewId}`);
   };
 
   const handleSelectBook = (bookId: string) => {
-    setSelectedBookId(bookId);
-    rememberCurrentScreen();
-    setCurrentScreen('book-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate(`/books/${bookId}`);
+  };
+
+  const handleSelectPath = (pathId: string | null) => {
+    navigate(pathId ? `/paths/${pathId}` : '/paths');
   };
 
   const handleOpenSeminar = (targetBookId?: string) => {
-    if (targetBookId) setSelectedBookId(targetBookId);
-    if (currentScreen !== 'seminar') rememberCurrentScreen();
-    setCurrentScreen('seminar');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const id = targetBookId || selectedBookId;
+    if (id) navigate(`/books/${id}/discussion`);
   };
 
   // --- PROFILE HANDLERS ---
@@ -279,7 +314,7 @@ export const App: React.FC = () => {
     if (error) return showToast('Could not sign out');
     setAuthUserId(null);
     queryClient.removeQueries({ queryKey: ['profile'] });
-    setCurrentScreen('home');
+    navigate('/', { replace: true });
     showToast('Signed out');
   };
 
@@ -357,6 +392,19 @@ export const App: React.FC = () => {
     }
   };
 
+  // Shown for /books/:id URLs whose book is missing (still loading, or a bad link)
+  const renderBookMissing = () =>
+    books.length === 0 ? (
+      <div className="p-8 text-center text-theme-body">Loading…</div>
+    ) : (
+      <div className="p-8 text-center text-theme-body">
+        <p className="mb-4">We couldn't find that book.</p>
+        <button className="underline" onClick={() => navigate('/', { replace: true })}>
+          Back to home
+        </button>
+      </div>
+    );
+
   return (
     <div className="min-h-screen bg-theme-app text-theme-body relative flex flex-col font-sans antialiased selection:bg-theme-accent-light selection:text-theme-accent transition-colors duration-200">
 
@@ -417,9 +465,9 @@ export const App: React.FC = () => {
           <SavedView
             books={books} initialTab="library" userId={authUserId}
             onSelectBook={handleSelectBook}
-            onSelectDiscussion={setTargetQuestionId}
+            onSelectDiscussion={handleSelectDiscussion}
             onSelectReview={handleSelectReview}
-            onSelectPath={setSelectedPathId}
+            onSelectPath={handleSelectPath}
             onNavigate={handleNavigate}
             onShowToast={showToast}
           />
@@ -429,7 +477,9 @@ export const App: React.FC = () => {
           <DiscussionsView
             currentUser={user}
             targetQuestionId={targetQuestionId}
-            onClearTargetQuestion={() => setTargetQuestionId(null)}
+            onClearTargetQuestion={() => {
+              if (targetQuestionId) navigate('/discussions');
+            }}
             onNavigate={handleNavigate}
             onShowToast={showToast}
           />
@@ -445,36 +495,40 @@ export const App: React.FC = () => {
           />
         )}
 
-        {currentScreen === 'book-detail' && books.length > 0 && (
-          <BookDetailView
-            book={books.find((b) => b.id === selectedBookId) || books[0]}
-            questions={questions} reviews={EMPTY_REVIEWS} currentUser={user}
-            onAddReview={handleAddReview}
-            onAddReply={() => {}}
-            onNavigate={handleNavigate}
-            onBack={returnToPreviousScreen}
-            onOpenSeminar={handleOpenSeminar}
-            onShowToast={showToast}
-          />
+        {currentScreen === 'book-detail' && (
+          selectedBook ? (
+            <BookDetailView
+              book={selectedBook}
+              questions={questions} reviews={EMPTY_REVIEWS} currentUser={user}
+              onAddReview={handleAddReview}
+              onAddReply={() => {}}
+              onNavigate={handleNavigate}
+              onBack={returnToPreviousScreen}
+              onOpenSeminar={handleOpenSeminar}
+              onShowToast={showToast}
+            />
+          ) : renderBookMissing()
         )}
 
-        {currentScreen === 'seminar' && books.length > 0 && (
-          <ColloquiumView
-            book={books.find((b) => b.id === selectedBookId) || books[0]}
-            currentUser={user}
-            comments={colloquiumComments}
-            onAddComment={(c) => setColloquiumComments((prev) => [...prev, c])}
-            onBack={returnToPreviousScreen}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-          />
+        {currentScreen === 'seminar' && (
+          selectedBook ? (
+            <ColloquiumView
+              book={selectedBook}
+              currentUser={user}
+              comments={colloquiumComments}
+              onAddComment={(c) => setColloquiumComments((prev) => [...prev, c])}
+              onBack={returnToPreviousScreen}
+              onNavigate={handleNavigate}
+              onShowToast={showToast}
+            />
+          ) : renderBookMissing()
         )}
 
         {currentScreen === 'paths' && (
           <PathsView
             isDetailView={false}
             selectedPathId={selectedPathId}
-            onSelectPath={setSelectedPathId}
+            onSelectPath={handleSelectPath}
             onNavigate={handleNavigate}
             onShowToast={showToast}
             userId={authUserId || ''}
@@ -490,7 +544,7 @@ export const App: React.FC = () => {
           <PathsView
             isDetailView={true}
             selectedPathId={selectedPathId}
-            onSelectPath={setSelectedPathId}
+            onSelectPath={handleSelectPath}
             onNavigate={handleNavigate}
             onBack={returnToPreviousScreen}
             onShowToast={showToast}
@@ -543,10 +597,7 @@ export const App: React.FC = () => {
             review={selectedReview}
             currentUser={user}
             book={books.find((b) => b.id === selectedReview.book_id)}
-            onBack={() => {
-              setSelectedReviewId(null);
-              returnToPreviousScreen();
-            }}
+            onBack={returnToPreviousScreen}
             onNavigate={handleNavigate}
             onSelectBook={handleSelectBook}
             onShowToast={showToast}
@@ -561,9 +612,9 @@ export const App: React.FC = () => {
           <SavedView
             books={books} initialTab="bookmarks" userId={authUserId}
             onSelectBook={handleSelectBook}
-            onSelectDiscussion={setTargetQuestionId}
+            onSelectDiscussion={handleSelectDiscussion}
             onSelectReview={handleSelectReview}
-            onSelectPath={setSelectedPathId}
+            onSelectPath={handleSelectPath}
             onNavigate={handleNavigate}
             onShowToast={showToast}
           />
