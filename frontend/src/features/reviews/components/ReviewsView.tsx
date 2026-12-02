@@ -8,6 +8,8 @@ import { loadCurrentUserReviewLikes, toggleReviewLike } from '../services/review
 import { FEED_PAGE_SIZE, loadReviewPage } from '../review.service';
 import { useBookmarks } from '../../saved/useBookmarks';
 import { BookCover, ReviewCard, StarRating, getBookTradition } from './ReviewCard';
+import { TagPicker } from '../../../components/TagPicker';
+import { loadTagCatalog, normalizeTags, tagSlug } from '../../../lib/contentTags';
 
 interface ReviewerProfile {
   name?: string | null;
@@ -39,6 +41,7 @@ interface ReviewDraft {
   quote: string;
   quoteCitation: string;
   content: string;
+  tags?: string[];
   updatedAt: string;
 }
 
@@ -65,6 +68,7 @@ interface ReviewsViewProps {
     content: string;
     rating: number;
     quote?: string | null;
+    tags?: string[];
     status?: Review['status'];
   }) => Promise<{ ok: boolean; error?: string }>;
 
@@ -184,8 +188,11 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   const { isAmharic } = useLanguage();
   const queryClient = useQueryClient();
   const feedKey = ['reviews-feed'] as const;
+  const tagCatalogQuery = useQuery({ queryKey: ['content-tag-catalog'], queryFn: loadTagCatalog, staleTime: 60_000 });
+  const reviewTagOptions = normalizeTags((tagCatalogQuery.data ?? []).filter((tag) => tag.category === 'content').map((tag) => tag.name));
 
   const [selectedTradition, setSelectedTradition] = useState('All');
+  const [selectedContentTag, setSelectedContentTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [editingReview, setEditingReview] = useState<Review | null>(null);
@@ -214,7 +221,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   const profiles = reviewerProfiles;
   const { isSaved, toggle: toggleSave } = useBookmarks(authUserId, 'review', onShowToast);
 
-  const { data: feedData, isPending, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
+  const { data: feedData, isPending, isError: isFeedError, refetch: refetchFeed, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: feedKey,
     initialPageParam: undefined as { created_at: string; id: string } | undefined,
     queryFn: async ({ pageParam }) => {
@@ -311,6 +318,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   const [newFullReview, setNewFullReview] = useState('');
   const [newHeadline, setNewHeadline] = useState('');
   const [newQuoteCitation, setNewQuoteCitation] = useState('');
+  const [newTags, setNewTags] = useState<string[]>([]);
 
   const { data: marginalia = [] } = useQuery({
     queryKey: ['book-marginalia', authUserId, newBookId],
@@ -343,6 +351,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
               quote: d.quote || '',
               quoteCitation: d.quoteCitation || '',
               content: d.content || '',
+              tags: d.tags ?? [],
               updatedAt: d.updatedAt || new Date().toISOString(),
             }))
           );
@@ -401,6 +410,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
         quote: newQuote,
         quoteCitation: newQuoteCitation,
         content: newFullReview,
+        tags: newTags,
         updatedAt: nowIso,
       };
 
@@ -439,6 +449,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     newQuote,
     newQuoteCitation,
     newFullReview,
+    newTags,
   ]);
 
   useEffect(() => {
@@ -500,6 +511,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     if (!targetReviewId) return;
 
     setSelectedTradition('All');
+    setSelectedContentTag(null);
     setSearchQuery('');
     setActiveCommentId(targetReviewId);
 
@@ -578,6 +590,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     setNewFullReview('');
     setNewHeadline('');
     setNewQuoteCitation('');
+    setNewTags([]);
     setEditingReview(null);
     setActiveDraftId(null);
     setIsAddingNewBook(false);
@@ -600,6 +613,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     setNewQuote(draft.quote);
     setNewFullReview(draft.content);
     setNewHeadline(draft.headline || '');
+    setNewTags(draft.tags ?? []);
     setNewQuoteCitation(draft.quoteCitation || '');
     setIsAddingNewBook(Boolean(!draft.bookId && (draft.bookTitle || draft.bookAuthor)));
     setLastSavedAt(draft.updatedAt);
@@ -643,6 +657,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     setNewQuote(review.quote || '');
     setNewHeadline(review.title || '');
     setNewFullReview(review.content);
+    setNewTags(review.tags ?? []);
     setIsWriteReviewOpen(true);
   };
 
@@ -681,6 +696,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
     ) {
       return false;
     }
+    if (selectedContentTag && !(review.tags ?? []).some((tag) => tagSlug(tag) === tagSlug(selectedContentTag))) return false;
 
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return true;
@@ -696,6 +712,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
       profile?.username || '',
       review.quote || '',
       review.content || '',
+      ...(review.tags ?? []),
     ].some((value) => value.toLocaleLowerCase().includes(query));
   });
 
@@ -760,6 +777,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
           }
         : {}),
       rating: Math.round(newRating),
+      tags: newTags,
       quote: newQuote.trim()
         ? newQuoteCitation.trim()
           ? `${newQuote.trim()} — ${newQuoteCitation.trim()}`
@@ -1472,6 +1490,19 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
                   </div>
                 </div>
 
+                <div className="rounded-xl border border-theme bg-theme-surface p-4 sm:p-5">
+                  <TagPicker
+                    label={isAmharic ? 'የይዘት መለያዎች' : 'Review tags'}
+                    value={newTags}
+                    onChange={setNewTags}
+                    availableTags={reviewTagOptions}
+                    isAmharic={isAmharic}
+                  />
+                  {tagCatalogQuery.isPending && <p className="mt-2 text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading available tags…'}</p>}
+                  {tagCatalogQuery.isError && <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
+                  {!tagCatalogQuery.isPending && !tagCatalogQuery.isError && !reviewTagOptions.length && !newTags.length && <p className="mt-2 text-xs text-theme-muted">{isAmharic ? 'እስካሁን የተፈጠሩ መለያዎች የሉም።' : 'No review tags yet. Add a custom tag above.'}</p>}
+                </div>
+
                 {/* FORMATTING BAR + BODY */}
                 <div>
                   <label htmlFor="review-body-input" className="sr-only">
@@ -1870,7 +1901,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   // COMMUNITY REVIEWS FEED VIEW
   // =========================================================================
   const bookById = new Map(books.map((book) => [book.id, book]));
-  const hasFilters = Boolean(searchQuery.trim()) || selectedTradition !== 'All';
+  const hasFilters = Boolean(searchQuery.trim()) || selectedTradition !== 'All' || selectedContentTag !== null;
 
   const ratingAverage = feedReviews.length
     ? feedReviews.reduce((sum, review) => sum + Number(review.rating), 0) / feedReviews.length
@@ -1884,6 +1915,9 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
             getBookTradition(bookById.get(review.book_id)).toLocaleLowerCase() ===
             tradition.toLocaleLowerCase()
         ).length;
+  const reviewTagCount = (tag: string) => feedReviews.filter((review) =>
+    (review.tags ?? []).some((item) => tagSlug(item) === tagSlug(tag))
+  ).length;
 
   return (
     <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-28 md:pb-16 transition-colors duration-200">
@@ -1994,8 +2028,26 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
           ))}
         </div>
 
+        <section aria-label={isAmharic ? 'መለያዎች ማጣሪያ' : 'Filter by review tag'} className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {[null, ...reviewTagOptions].map((tag) => (
+              <button key={tag ?? '__all_tags__'} type="button" aria-pressed={selectedContentTag === tag} onClick={() => setSelectedContentTag(tag)} className={`min-h-10 max-w-full break-words rounded-full border px-3 py-1.5 text-xs ${selectedContentTag === tag ? 'border-theme-accent bg-theme-accent-light text-theme-accent font-semibold' : 'border-theme bg-theme-surface text-theme-muted'}`}>
+                {tag === null ? (isAmharic ? 'ሁሉም መለያዎች' : 'All tags') : tag} <span className="opacity-70">{tag === null ? feedReviews.filter((review) => (review.tags ?? []).length > 0).length : reviewTagCount(tag)}</span>
+              </button>
+            ))}
+          </div>
+          {tagCatalogQuery.isPending && <p className="text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading tag catalog…'}</p>}
+          {tagCatalogQuery.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load review tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
+          {!tagCatalogQuery.isPending && !tagCatalogQuery.isError && !reviewTagOptions.length && <p className="text-xs text-theme-muted">{isAmharic ? 'የይዘት መለያዎች ገና የሉም።' : 'No content tags yet. Add one while writing a review.'}</p>}
+        </section>
+
         {isPending ? (
           <div className="py-16 text-center text-theme-muted">Loading reviews…</div>
+        ) : isFeedError ? (
+          <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/5 p-6 text-center text-sm text-red-700">
+            <p>{isAmharic ? 'መጽሐፍ ዳሰሳዎችን መጫን አልተቻለም።' : 'Could not load reviews.'}</p>
+            <button type="button" onClick={() => void refetchFeed()} className="mt-2 min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button>
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredReviews.map((review) => {

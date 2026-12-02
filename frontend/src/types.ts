@@ -107,6 +107,7 @@ export interface Review {
   updated_at: string;
   like_count: number;
   comment_count: number;
+  tags?: string[];
 }
 
 export interface ReviewComment {
@@ -262,7 +263,8 @@ export interface Question {
   authorAvatar: string;
   timeAgo: string;
   createdAt?: string;
-  topic: 'Early Texts' | 'Philosophy' | 'Reflections' | 'History';
+  topic: string;
+  tags?: string[];
   title: string;
   body: string;
   repliesCount: number;

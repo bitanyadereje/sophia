@@ -1,0 +1,48 @@
+# Sophia catalog review workflow
+
+This workflow discovers bibliographic candidates, writes a human-review CSV, and provides a repeatable importer for the existing Supabase tables. It does not import book text. It does not create tables or migrations.
+
+## 1. Discover candidates
+
+Open Library Search API is queried across all eight Sophia collections. The script requests up to 25 work results for each of four searches per collection, waits between requests, sends an identifying User-Agent, and keeps only one row per Open Library work ID. Set `OPEN_LIBRARY_CONTACT` to a contact email or phone locally before running it. Do not put credentials in this CSV or README.
+
+```powershell
+$env:OPEN_LIBRARY_CONTACT = 'your-contact@example.org'
+python scripts/catalog/discover_books.py
+```
+
+The output is `data/catalog/candidates.csv` and `data/catalog/discovery_report.md`. The script refuses to replace an existing CSV because it may contain human edits. Back up edits before deliberately using `--force`.
+
+All candidates begin with `approval_status=pending`. Review the title, author, edition/work identity, language, collection, tradition, and topics. Change a row to exactly `approved` only after reviewing it; leave or mark unsuitable rows `rejected`. If language is missing or ambiguous, choose one of `en`, `am`, `gez`, or `other`. Raw Open Library language codes remain in the extra `source_language` column. Topics are separated with ` | `; traditions are a single value. Classification is deliberately conservative, and uncertain traditions remain blank.
+
+Search results do not reliably include descriptions. The script leaves missing descriptions, covers, years, page counts, or subjects blank. A cover URL is formed from an Open Library cover ID only when one is present. The CSV preserves source URLs and work IDs because Sophia's `books` table has no columns for those values or publication year.
+
+Open Library's API guidance asks applications to identify themselves and warns against using the API as a bulk metadata backend. This workflow uses batched Search API responses, a conservative request pace, and no per-book detail/contents scraping. For a larger recurring catalog acquisition, Open Library directs users to its bulk data options or to contact the project.
+
+## 2. Dry-run import
+
+The importer requires an environment-provided service-role key because normal client RLS permits reading only verified books (or a user's own submissions) and grants no `book_tags` or `book_traditions` insert policy. It also requires `CATALOG_CREATOR_ID`, the UUID of an existing admin profile, so imported unverified books remain visible to that catalog owner under the current books SELECT policy. Never put the service-role key in frontend code, CSVs, this README, or command-line arguments.
+
+Provide `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `CATALOG_CREATOR_ID` using your local secret manager or private shell environment. The importer passes the key to curl over stdin, never prints it, and uses TLS verification. It does not read `.env.local` or any `.env` file.
+
+```powershell
+python scripts/catalog/import_books.py
+```
+
+Dry-run is the default. It reads the complete books and taxonomy tables, checks for duplicates by normalized title and author, checks the creator profile, validates approved rows, plans taxonomy records, and prints insert/skip/failure results without issuing POST requests.
+
+The importer never updates or deletes a book. It inserts `verification_status=unverified` and uses the CSV collection/tradition/topics through `book_tags` and `book_traditions`. It stores only fields present in the existing `books` schema. Collection and topic tags use distinct categories and prefixed slugs; existing taxonomy rows are reused when safe and never overwritten. A conflicting slug is reported as a row failure.
+
+Only after you review the CSV and explicitly decide to write should you run:
+
+```powershell
+python scripts/catalog/import_books.py --apply
+```
+
+Do not run that command as part of verification. The script processes approved rows serially, so a later run skips books already inserted by normalized title and author. There is no unique title/author constraint in the existing database; concurrent external book inserts can still race this check. A failed relationship write can leave a newly inserted book without all taxonomy links; the importer reports this and does not attempt destructive rollback. Inspect the row and database before any retry.
+
+## Existing trigger behavior
+
+The database's `AFTER INSERT ON public.books` trigger runs for every inserted row, without checking `verification_status`. A real batch of N approved rows therefore creates N unmoderated root discussion threads, even though the books remain unverified. Discussion RLS makes unmoderated posts public, and the discussion list loads root posts without a book-verification join. These threads can reveal candidate titles and can occupy recent home-feed insight slots. The workflow does not disable or change this trigger.
+
+The checked-in migrations have no book-verification admin UI/policy. `created_by` must therefore be a known admin profile to make new unverified rows visible to that owner; a separate trusted verification process is still needed before ordinary users can see them in the catalog.

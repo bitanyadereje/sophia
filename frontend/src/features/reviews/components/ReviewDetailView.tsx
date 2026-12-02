@@ -468,6 +468,15 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
                 </p>
               )}
 
+              {!!review.tags?.length && (
+                <div className="space-y-1" aria-label={isAmharic ? 'የይዘት መለያዎች' : 'Review tags'}>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-theme-muted">{isAmharic ? 'የይዘት መለያዎች' : 'Review tags'}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {review.tags.map((tag) => <span key={tag} className="max-w-full break-words rounded-full border border-theme bg-theme-subtle px-3 py-1 text-xs text-theme-accent">{tag}</span>)}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2.5 pt-1 text-xs text-theme-muted">
                 <div className="inline-flex items-center gap-2">
                   <StarRating rating={review.rating} size={16} />

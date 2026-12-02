@@ -356,10 +356,12 @@ export const App: React.FC = () => {
         rating: data.rating,
         quote: data.quote || null,
         status: data.status ?? 'published',
+        tags: data.tags ?? [],
       });
 
       await queryClient.invalidateQueries({ queryKey: ['reviews-feed'] });
       await queryClient.invalidateQueries({ queryKey: ['reviews'] });
+      await queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : mapReviewMutationError(error) };
@@ -373,6 +375,7 @@ export const App: React.FC = () => {
       await queryClient.invalidateQueries({ queryKey: ['reviews-feed'] });
       await queryClient.invalidateQueries({ queryKey: ['review', id] });
       await queryClient.invalidateQueries({ queryKey: ['reviews'] });
+      await queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       return { ok: true };
     } catch (error) {
       return { ok: false, error: mapReviewMutationError(error) };

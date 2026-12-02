@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Book, ScreenId, UserProfile } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { loadUserLibrary, updateBookStatus } from '../features/library/library.service';
-import { loadDiscussionsWithAuthors, loadDiscussionTopics } from '../features/discussions/services/discussion.service';
+import { loadDiscussionsWithAuthors, loadDiscussionTags } from '../features/discussions/services/discussion.service';
 import { loadReviews } from '../features/reviews/review.service';
 import { loadReviewerProfilesForReviews } from '../features/reviews/reviewerProfiles';
 import { createNote } from '../features/notes/notes.service';
@@ -230,11 +230,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     queryKey: ['home-meta', postIds, reviewIds],
     enabled: postIds.length > 0 || reviewIds.length > 0,
     queryFn: async () => {
-      const [topics, reviewerProfiles] = await Promise.all([
-        postIds.length > 0 ? loadDiscussionTopics(postIds) : Promise.resolve({} as Record<string, string>),
+      const [tags, reviewerProfiles] = await Promise.all([
+        postIds.length > 0 ? loadDiscussionTags(postIds) : Promise.resolve({} as Record<string, string[]>),
         reviewIds.length > 0 ? loadReviewerProfilesForReviews(reviews) : Promise.resolve({} as Record<string, any>),
       ]);
-      return { topics, reviewerProfiles };
+      return { tags, reviewerProfiles };
     },
   });
 
@@ -336,7 +336,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   }, [activePath]);
 
   const { feedItems, isTrending } = useMemo(() => {
-    const topics = metaData?.topics ?? {};
+    const tags = metaData?.tags ?? {};
     const reviewerProfiles = metaData?.reviewerProfiles ?? {};
     const normalPosts = posts.filter((post) => !post.book_id);
     const base = (post: Post) => post.title || post.content;
@@ -353,7 +353,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           tag: 'You asked',
           highlight: false,
           title: base(post),
-          meta: `${topics[post.id] || 'Discussion'} · ${timeAgo(latest)}`,
+          meta: `${tags[post.id]?.join(', ') || 'Discussion'} · ${timeAgo(latest)}`,
           count: formatReplyCount(post.reply_count ?? 0),
           priority: 2,
           activityAt: latest,
@@ -373,7 +373,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         key: `d-${post.id}`,
         kind: 'discussion' as const,
         id: post.id,
-        tag: topics[post.id] || 'Discussion',
+        tag: tags[post.id]?.join(', ') || 'Discussion',
         highlight: false,
         title: base(post),
         meta: timeAgo(ts(post.created_at)),

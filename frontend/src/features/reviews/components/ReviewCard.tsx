@@ -249,6 +249,12 @@ export const ReviewCard: React.FC<ReviewCardProps> = ({
             </div>
           </div>
 
+          {!!review.tags?.length && (
+            <div className="flex flex-wrap gap-1.5" aria-label={isAmharic ? 'የይዘት መለያዎች' : 'Review tags'}>
+              {review.tags.map((tag) => <span key={tag} className="max-w-full break-words rounded-full border border-theme bg-theme-subtle px-2.5 py-1 text-[10px] text-theme-accent">{tag}</span>)}
+            </div>
+          )}
+
           {pullQuote && (
             <p className="font-serif italic text-[13px] text-theme-main line-clamp-1 pt-0.5">
               “{pullQuote}”

@@ -10,13 +10,15 @@ import {
   deleteDiscussionReply,
   loadCurrentUserPostLikes,
   loadDiscussionPage,
-  loadDiscussionTopics,
+  loadDiscussionTags,
   loadThreadRepliesWithAuthors,
   togglePostLike,
   toggleReplyLike,
   updateDiscussion,
   updateDiscussionReply,
 } from '../services/discussion.service';
+import { TagPicker } from '../../../components/TagPicker';
+import { loadTagCatalog, normalizeTags, tagSlug } from '../../../lib/contentTags';
 import { useBookmarks } from '../../saved/useBookmarks';
 
 interface DiscussionsViewProps {
@@ -31,6 +33,7 @@ const countAllReplies = (replies: QuestionReply[] = []): number =>
   replies.reduce((count, reply) => count + 1 + countAllReplies(reply.replies ?? []), 0);
 
 const EMPTY_LIKED_IDS = new Set<string>();
+const DISCUSSION_PRESET_TAGS = ['Early Texts', 'Philosophy', 'Reflections', 'History'];
 
 const formatEditorialDate = (iso?: string): string => {
   if (!iso) return '';
@@ -427,6 +430,13 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const { t, isAmharic } = useLanguage();
   const queryClient = useQueryClient();
   const discussionsKey = ['discussion-feed'] as const;
+  const tagCatalogQuery = useQuery({ queryKey: ['content-tag-catalog'], queryFn: loadTagCatalog, staleTime: 60_000 });
+  const tagCatalog = tagCatalogQuery.data ?? [];
+  const discussionTagOptions = normalizeTags([
+    ...DISCUSSION_PRESET_TAGS,
+    ...tagCatalog.filter((tag) => tag.category === 'discussion_topic' || tag.category === 'content').map((tag) => tag.name),
+  ]);
+  const discussionFilters: (string | null)[] = [null, ...discussionTagOptions];
 
   // The open thread comes from the URL (/discussions/:id), passed down as targetQuestionId
   const navigate = useNavigate();
@@ -434,7 +444,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const activeThreadId = targetQuestionId || null;
 
   // Feed Search & Filter state
-  const [selectedTopic, setSelectedTopic] = useState<string>('All');
+  const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'discussed'>('recent');
 
@@ -465,6 +475,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         timeAgo: formatEditorialDate(post.created_at),
         createdAt: post.created_at,
         topic: (post.topic || 'Reflections') as Question['topic'],
+        tags: post.tags ?? (post.topic ? [post.topic] : []),
         title: post.title || 'Discussion',
         body: post.content || '',
         repliesCount: Number(post.reply_count ?? replies.length),
@@ -478,6 +489,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const {
     data: discussionsData,
     isPending: isFeedPending,
+    isError: isFeedError,
+    refetch: refetchFeed,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -489,15 +502,16 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       const posts = await loadDiscussionPage(pageParam);
       if (!posts.length) return [];
       const postIds = posts.map((post) => post.id);
-      const [likedIds, topicsByPost] = await Promise.all([
+      const [likedIds, tagsByPost] = await Promise.all([
         currentUser?.id
           ? loadCurrentUserPostLikes(postIds, currentUser.id)
           : Promise.resolve(EMPTY_LIKED_IDS),
-        loadDiscussionTopics(postIds),
+        loadDiscussionTags(postIds),
       ]);
       return posts.map((post) => ({
         ...toQuestion(post),
-        topic: (topicsByPost[post.id] || 'Reflections') as Question['topic'],
+        topic: tagsByPost[post.id]?.[0] || 'Reflections',
+        tags: tagsByPost[post.id] ?? [],
         userLiked: likedIds.has(post.id),
       }));
     },
@@ -621,9 +635,10 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   });
 
   const createDiscussionMutation = useMutation({
-    mutationFn: (data: { title: string; body: string; topic: string }) =>
-      createDiscussion(currentUser!.id, data.title, data.body, data.topic),
+    mutationFn: (data: { title: string; body: string; tags: string[] }) =>
+      createDiscussion(currentUser!.id, data.title, data.body, data.tags),
     onSuccess: (created, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       queryClient.setQueryData<any>(discussionsKey, (old: any) =>
         old
           ? {
@@ -633,7 +648,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   ? [
                       toQuestion({
                         ...created,
-                        topic: variables.topic,
+                        topic: variables.tags[0] || 'Reflections',
+                        tags: variables.tags,
                         user_id: currentUser?.id,
                         author: {
                           name: currentUser?.name || 'Reader',
@@ -665,11 +681,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
-  const [newTopic, setNewTopic] = useState<'Early Texts' | 'Philosophy' | 'Reflections' | 'History'>(
-    'Early Texts'
-  );
-
-  const topics = ['All', 'Early Texts', 'Philosophy', 'Reflections', 'History'];
+  const [newTags, setNewTags] = useState<string[]>(['Early Texts']);
 
   // Reset thread UI whenever the open thread changes (including browser Back/Forward)
   useEffect(() => {
@@ -905,7 +917,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setEditingQuestion(null);
     setNewTitle('');
     setNewBody('');
-    setNewTopic('Early Texts');
+    setNewTags(['Early Texts']);
     setIsNewQuestionModalOpen(true);
   };
 
@@ -917,7 +929,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setEditingQuestion(q);
     setNewTitle(q.title);
     setNewBody(q.body);
-    setNewTopic(q.topic);
+    setNewTags(q.tags?.length ? q.tags : [q.topic]);
     setIsNewQuestionModalOpen(true);
   };
 
@@ -956,11 +968,12 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
           currentUser.id,
           newTitle,
           newBody,
-          newTopic
+          newTags
         );
+        void queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
         updateFeed((question) =>
           question.id === editingQuestion.id
-            ? { ...question, title: newTitle, body: newBody, topic: newTopic }
+            ? { ...question, title: newTitle, body: newBody, topic: newTags[0] || 'Reflections', tags: newTags }
             : question
         );
         onShowToast('Discussion updated');
@@ -977,25 +990,28 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       await createDiscussionMutation.mutateAsync({
         title: newTitle,
         body: newBody,
-        topic: newTopic,
+        tags: newTags,
       });
     }
 
     setNewTitle('');
     setNewBody('');
+    setNewTags(['Early Texts']);
     setEditingQuestion(null);
     setIsNewQuestionModalOpen(false);
   };
 
   const sortedAndFilteredQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
-      if (selectedTopic !== 'All' && q.topic !== selectedTopic) return false;
+      const tags = q.tags?.length ? q.tags : [q.topic];
+      if (selectedTopic && !tags.some((tag) => tagSlug(tag) === tagSlug(selectedTopic))) return false;
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         return (
           q.title.toLowerCase().includes(query) ||
           q.body.toLowerCase().includes(query) ||
-          q.author.toLowerCase().includes(query)
+          q.author.toLowerCase().includes(query) ||
+          tags.some((tag) => tag.toLocaleLowerCase().includes(query))
         );
       }
       return true;
@@ -1184,7 +1200,9 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               <article className="bg-theme-surface rounded-2xl p-6 sm:p-8 border border-[#c8a256]/25 shadow-sm flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-sans font-semibold tracking-wide text-[#dfba69]">
-                    {activeQuestion.topic}
+                    {(activeQuestion.tags?.length ? activeQuestion.tags : [activeQuestion.topic]).map((tag) => (
+                      <span key={tagSlug(tag)} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>
+                    ))}
                   </span>
 
                   {activeQuestion.bookTitle && (
@@ -1532,12 +1550,12 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-1">
-              <div className="flex items-center gap-1.5">
-                {topics.map((topic) => {
-                  let label = topic;
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div className="flex min-w-0 flex-wrap gap-1.5">
+                {discussionFilters.map((topic) => {
+                  let label = topic ?? 'All';
                   if (isAmharic) {
-                    if (topic === 'All') label = 'ሁሉም';
+                    if (topic === null) label = 'ሁሉም';
                     else if (topic === 'Early Texts') label = 'ቀደምት ጽሑፎች';
                     else if (topic === 'Philosophy') label = 'ፍልስፍና';
                     else if (topic === 'Reflections') label = 'ማሰላሰያዎች';
@@ -1545,7 +1563,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   }
                   return (
                     <button
-                      key={topic}
+                      key={topic ?? '__all_topics__'}
                       type="button"
                       onClick={() => setSelectedTopic(topic)}
                       className={`text-[11px] font-label-md px-3 py-1.5 rounded-full whitespace-nowrap transition-all cursor-pointer ${
@@ -1577,6 +1595,11 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 </span>
               </button>
             </div>
+
+            {tagCatalogQuery.isPending && <p className="text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading available tags…'}</p>}
+            {tagCatalogQuery.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
+            {isFeedPending && <p role="status" className="py-4 text-center text-sm text-theme-muted">{isAmharic ? 'ውይይቶችን በመጫን ላይ…' : 'Loading discussions…'}</p>}
+            {isFeedError && <div role="alert" className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-700"><span>{isAmharic ? 'ውይይቶችን መጫን አልተቻለም።' : 'Could not load discussions.'}</span><button type="button" onClick={() => void refetchFeed()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {sortedAndFilteredQuestions.map((q) => {
@@ -1611,9 +1634,11 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                           </div>
                         </div>
 
-                        <span className="text-[10px] font-label-md uppercase font-semibold px-2 py-0.5 rounded-full bg-theme-subtle text-theme-accent border border-theme">
-                          {q.topic}
-                        </span>
+                        <div className="flex max-w-[55%] flex-wrap justify-end gap-1">
+                          {(q.tags?.length ? q.tags : [q.topic]).map((tag) => (
+                            <span key={tagSlug(tag)} className="max-w-full break-words rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>
+                          ))}
+                        </div>
                       </div>
 
                       <h3 className="font-serif text-[15px] sm:text-[16px] font-bold text-theme-main leading-snug group-hover:text-theme-accent transition-colors">
@@ -1689,7 +1714,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 );
               })}
 
-              {sortedAndFilteredQuestions.length === 0 && (
+              {!isFeedPending && !isFeedError && sortedAndFilteredQuestions.length === 0 && (
                 <div className="col-span-full bg-theme-subtle rounded-xl p-8 text-center border border-theme mt-2">
                   <span className="material-symbols-outlined text-3xl text-theme-subtle mb-1">
                     search_off
@@ -1705,7 +1730,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 </div>
               )}
             </div>
-            {hasNextPage && !searchQuery && selectedTopic === 'All' && (
+            {hasNextPage && !searchQuery.trim() && (
               <div className="col-span-full flex justify-center pt-3">
                 <button
                   type="button"
@@ -1764,34 +1789,20 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
             <div className="mt-4 space-y-4">
               <div>
+                {tagCatalogQuery.isPending && <p role="status" className="mb-2 text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading tag catalog…'}</p>}
+                {tagCatalogQuery.isError && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
                 <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1.5">
                   {isAmharic ? 'የክፍል ዓይነት' : 'Topic Category'}
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(['Early Texts', 'Philosophy', 'Reflections', 'History'] as const).map((cat) => {
-                    let catLabel = cat as string;
-                    if (isAmharic) {
-                      if (cat === 'Early Texts') catLabel = 'ቀደምት ጽሑፎች';
-                      else if (cat === 'Philosophy') catLabel = 'ፍልስፍና';
-                      else if (cat === 'Reflections') catLabel = 'ማሰላሰያዎች';
-                      else if (cat === 'History') catLabel = 'ታሪክ';
-                    }
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setNewTopic(cat)}
-                        className={`py-2 px-2.5 text-xs rounded-lg border text-center transition-all cursor-pointer ${
-                          newTopic === cat
-                            ? 'border-theme-accent bg-theme-accent-light text-theme-accent font-semibold'
-                            : 'border-theme bg-theme-subtle text-theme-muted'
-                        }`}
-                      >
-                        {catLabel}
-                      </button>
-                    );
-                  })}
-                </div>
+                <TagPicker
+                  label={isAmharic ? 'የውይይት መለያዎች' : 'Discussion tags'}
+                  value={newTags}
+                  onChange={setNewTags}
+                  presets={DISCUSSION_PRESET_TAGS}
+                  availableTags={tagCatalog.filter((tag) => tag.category === 'discussion_topic' || tag.category === 'content').map((tag) => tag.name)}
+                  isAmharic={isAmharic}
+                  presetLabels={isAmharic ? { 'Early Texts': 'ቀደምት ጽሑፎች', Philosophy: 'ፍልስፍና', Reflections: 'ማሰላሰያዎች', History: 'ታሪክ' } : undefined}
+                />
               </div>
 
               <div>
