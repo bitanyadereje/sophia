@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
@@ -28,8 +28,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (confirmationError && isOpen) setAuthMode('signin');
+  }, [confirmationError, isOpen]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errorCode = params.get('error_code');
+    const errorDescription = params.get('error_description');
+    if (!errorCode && !errorDescription) return;
+    if (errorCode !== 'otp_expired' && errorCode !== 'access_denied' &&
+        !/expired|invalid|confirmation|email/i.test(errorDescription ?? '')) return;
+    setConfirmationError('This confirmation link is invalid or has expired. You can request a new link or sign in.');
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.hash}`);
+  }, []);
 
   const switchMode = (mode: 'signin' | 'signup') => {
     setAuthMode(mode);
@@ -37,6 +54,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setPassphrase('');
     setShowPassword(false);
   };
+
+  const handleResendConfirmation = async () => {
+    const targetEmail = (pendingEmail ?? email).trim();
+    if (!targetEmail) {
+      setError('Enter your email address to request a confirmation link.');
+      setPendingEmail(null);
+      return;
+    }
+    setResendLoading(true);
+    setError(null);
+    setResendMessage(null);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup', email: targetEmail,
+        options: { emailRedirectTo: window.location.origin },
+      });
+      if (resendError) {
+        const message = resendError.message.toLowerCase();
+        setError(resendError.status === 429 || message.includes('rate') || message.includes('too many')
+          ? 'Please wait a few minutes before requesting another confirmation email.'
+          : 'We could not send a confirmation email. Check the address and try again.');
+        return;
+      }
+      setResendMessage(`Confirmation email sent to ${targetEmail}. Check your inbox and spam folder.`);
+    } catch {
+      setError('We could not send a confirmation email. Please try again shortly.');
+    } finally {
+      setResendLoading(false);
+    }
+  };
+
+  if (!isOpen) return null;
 
   const handleForgotPassword = async () => {
     setError(null);
@@ -89,6 +138,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           email: email.trim(),
           password: passphrase,
           options: {
+            emailRedirectTo: window.location.origin,
             data: {
               name: trimmedName,
             },
@@ -101,16 +151,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
 
         if (data.session) {
+          setPendingEmail(null);
           onAuthenticated();
           onShowToast(isAmharic ? `እንኳን ደህና መጡ፣ ${trimmedName}!` : `Welcome, ${trimmedName}!`);
           onClose();
         } else {
-          onShowToast(
-            isAmharic
-              ? 'መለያ ተፈጥሯል። እባክዎ ኢሜይልዎን ያረጋግጡ።'
-              : 'Account created. Please check your email to verify.'
-          );
-          onClose();
+          setPendingEmail(email.trim());
+          setResendMessage(null);
         }
       } else {
         const { data, error: signInError } = await supabase.auth.signInWithPassword({
@@ -119,7 +166,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
 
         if (signInError) {
-          setError(signInError.message);
+          if (signInError.message.toLowerCase().includes('email not confirmed')) {
+            setError('Please verify your email before signing in. You can request a new confirmation link below.');
+            setPendingEmail(email.trim());
+          } else {
+            setError('We could not sign you in. Check your email and password and try again.');
+          }
           return;
         }
 
@@ -309,13 +361,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </label>
           )}
 
-          {error && (
+          {confirmationError && (
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2">
+              <p className="text-xs text-amber-800 dark:text-amber-300">{confirmationError}</p>
+              {pendingEmail ? (
+                <button type="button" disabled={resendLoading} onClick={handleResendConfirmation} className="text-xs text-theme-accent hover:underline disabled:opacity-60">
+                  {resendLoading ? 'Sending…' : 'Resend confirmation email'}
+                </button>
+              ) : (
+                <p className="text-xs text-theme-muted">Enter the account email below, then use the resend option after this message.</p>
+              )}
+              <button type="button" onClick={() => { setConfirmationError(null); setAuthMode('signin'); }} className="block text-xs text-theme-accent hover:underline">Continue to sign in</button>
+            </div>
+          )}
+
+          {pendingEmail && !confirmationError && (
+            <div className="p-4 rounded-xl bg-theme-subtle border border-theme space-y-3">
+              <h3 className="text-sm font-semibold text-theme-main">Check your email</h3>
+              <p className="text-xs text-theme-muted">We created your account for <strong className="text-theme-main">{pendingEmail}</strong>. Click the confirmation link in the email to sign in to Sophia.</p>
+              {resendMessage && <p className="text-xs text-green-700 dark:text-green-400">{resendMessage}</p>}
+              {error && <p className="text-xs text-red-700 dark:text-red-400">{error}</p>}
+              <button type="button" disabled={resendLoading} onClick={handleResendConfirmation} className="w-full py-2 rounded-lg bg-theme-main text-theme-surface text-xs font-semibold disabled:opacity-60">
+                {resendLoading ? 'Sending…' : 'Resend confirmation email'}
+              </button>
+              <button type="button" onClick={() => { setPendingEmail(null); setError(null); setAuthMode('signin'); setPassphrase(''); }} className="w-full py-2 text-xs text-theme-accent hover:underline">Return to sign in</button>
+            </div>
+          )}
+
+          {!pendingEmail && error && (
             <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50">
               <p className="text-xs text-red-700 dark:text-red-400 font-sans">{error}</p>
             </div>
           )}
 
-          <button
+          {!pendingEmail && <button
             type="submit"
             disabled={loading}
             className="w-full py-2.5 rounded-lg bg-theme-main hover:opacity-90 disabled:opacity-60 disabled:cursor-not-allowed text-theme-surface font-label-md text-xs uppercase tracking-wider font-semibold transition-opacity mt-2 shadow-sm cursor-pointer inline-flex items-center justify-center gap-2"
@@ -334,17 +413,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ) : (
               'Create Scholarly Account'
             )}
-          </button>
+          </button>}
 
-          <div className="relative flex py-1 items-center">
+          {!pendingEmail && <div className="relative flex py-1 items-center">
             <div className="flex-grow border-t border-theme"></div>
             <span className="flex-shrink mx-3 text-[10px] uppercase font-label-md text-theme-subtle">
               {isAmharic ? 'ወይም በዚህ ይቀጥሉ' : 'Or continue with'}
             </span>
             <div className="flex-grow border-t border-theme"></div>
-          </div>
+          </div>}
 
-          <div className="grid grid-cols-1 gap-2">
+          {!pendingEmail && <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
               disabled={loading}
@@ -354,7 +433,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <span className="material-symbols-outlined text-[16px] text-red-600">mail</span>
               <span>{isAmharic ? 'በGoogle ይቀጥሉ' : 'Continue with Google'}</span>
             </button>
-          </div>
+          </div>}
         </form>
       </div>
     </div>
