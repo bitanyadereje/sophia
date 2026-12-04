@@ -93,3 +93,31 @@ export const saveContentTags = async (
     if (error) throw error;
   }
 };
+
+export const normalizeCustomTags = (tags: string[]): string[] => {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const rawTag of tags) {
+    let cleaned = rawTag.trim();
+    cleaned = cleaned.replace(/[^\p{L}\p{N} -]/gu, '');
+    cleaned = cleaned.replace(/-+/g, '-');
+    cleaned = cleaned.replace(/[\s]+/g, ' ');
+    cleaned = cleaned.replace(/^-+|-+$/g, '').trim();
+
+    if (cleaned.length < 2) continue;
+
+    const titleCased = cleaned
+      .toLocaleLowerCase()
+      .replace(/(^|[ -])(\p{L})(\p{L}*)/gu, (_match, separator: string, first: string, rest: string) =>
+        `${separator}${first.toLocaleUpperCase()}${rest}`);
+    const key = titleCased.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+
+    seen.add(key);
+    normalized.push(titleCased);
+    if (normalized.length === 3) break;
+  }
+
+  return normalized;
+};

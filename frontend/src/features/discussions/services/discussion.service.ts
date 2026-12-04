@@ -1,6 +1,11 @@
 import { supabase } from '../../../lib/supabase';
 import { DiscussionPost, PostLike, Profile, QuestionReply } from '../../../types';
-import { ensureContentTags, loadContentTags, saveContentTags } from '../../../lib/contentTags';
+import {
+  ensureContentTags,
+  loadContentTags,
+  normalizeCustomTags,
+  saveContentTags,
+} from '../../../lib/contentTags';
 
 export type DiscussionPostWithAuthor = DiscussionPost & {
   author?: Pick<Profile, 'name' | 'username' | 'avatar_url'> | null;
@@ -182,6 +187,7 @@ export const loadDiscussionsWithAuthors = async (): Promise<DiscussionPostWithAu
 
 export const loadDiscussionPage = async (
   cursor?: DiscussionCursor,
+  customTag?: string | null,
 ): Promise<DiscussionPostWithAuthor[]> => {
   let query = supabase
     .from('discussion_posts')
@@ -192,14 +198,34 @@ export const loadDiscussionPage = async (
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(DISCUSSION_PAGE_SIZE);
+
+  if (customTag) {
+    query = query.contains('custom_tags', [customTag]);
+  }
+
   if (cursor) {
     query = query.or(
       `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
     );
   }
+
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as DiscussionPostWithAuthor[];
+};
+
+export const loadExistingDiscussionCustomTags = async (): Promise<string[]> => {
+  const { data, error } = await supabase
+    .from('discussion_posts')
+    .select('custom_tags')
+    .is('parent_id', null)
+    .is('deleted_at', null)
+    .not('custom_tags', 'is', null)
+    .limit(1000);
+  if (error) throw error;
+  return normalizeCustomTags(
+    (data ?? []).flatMap((row) => (row as { custom_tags?: string[] }).custom_tags ?? []),
+  );
 };
 
 export const loadDiscussionTags = (postIds: string[]) =>
@@ -257,16 +283,24 @@ export const createDiscussion = async (
   userId: string,
   title: string,
   content: string,
-  tags: string[],
+  presetTags: string[],
+  customTags: string[] = [],
 ): Promise<DiscussionPost> => {
-  await ensureContentTags(tags);
+  const normalizedCustomTags = normalizeCustomTags(customTags).slice(0, 3);
+  await ensureContentTags(presetTags);
   const { data, error } = await supabase
     .from('discussion_posts')
-    .insert({ author_id: userId, parent_id: null, title, content })
+    .insert({
+      author_id: userId,
+      parent_id: null,
+      title,
+      content,
+      custom_tags: normalizedCustomTags,
+    })
     .select('*')
     .single();
   if (error) throw error;
-  await saveContentTags('discussion_post_tags', 'post_id', data.id, tags);
+  await saveContentTags('discussion_post_tags', 'post_id', data.id, presetTags);
   return data as DiscussionPost;
 };
 
@@ -275,18 +309,25 @@ export const updateDiscussion = async (
   userId: string,
   title: string,
   content: string,
-  tags: string[],
+  presetTags: string[],
+  customTags: string[] = [],
 ): Promise<DiscussionPost> => {
-  await ensureContentTags(tags);
+  const normalizedCustomTags = normalizeCustomTags(customTags).slice(0, 3);
+  await ensureContentTags(presetTags);
   const { data, error } = await supabase
     .from('discussion_posts')
-    .update({ title, content, updated_at: new Date().toISOString() })
+    .update({
+      title,
+      content,
+      custom_tags: normalizedCustomTags,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', postId)
     .eq('author_id', userId)
     .select('*')
     .single();
   if (error) throw error;
-  await saveContentTags('discussion_post_tags', 'post_id', data.id, tags);
+  await saveContentTags('discussion_post_tags', 'post_id', data.id, presetTags);
   return data as DiscussionPost;
 };
 
