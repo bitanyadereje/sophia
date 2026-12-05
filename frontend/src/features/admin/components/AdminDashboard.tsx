@@ -40,6 +40,10 @@ type QueueItem =
   | { key: string; kind: 'book'; data: Book }
   | { key: string; kind: 'path'; data: AdminPathRecord };
 
+type RejectTarget =
+  | { source: 'queue'; item: QueueItem }
+  | { source: 'catalog-path'; path: AdminPathRecord };
+
 type Props = {
   userId: string | null;
   profile: UserProfile;
@@ -47,10 +51,17 @@ type Props = {
   onShowToast: (message: string) => void;
 };
 
-const REJECT_REASONS = [
+const PATH_REJECT_REASONS = [
   'Duplicate path',
   'Needs clearer description',
   'Too few books / incomplete',
+  'Out of scope'
+];
+
+const BOOK_REJECT_REASONS = [
+  'Duplicate book',
+  'Incomplete or inaccurate metadata',
+  'Not a valid book entry',
   'Out of scope'
 ];
 
@@ -82,6 +93,11 @@ const emptyPath = (): Partial<ReadingPath> => ({
   difficulty: 'beginner'
 });
 
+const sanitizeExistingNote = (note?: string | null): string => {
+  if (!note) return '';
+  return note.trim() === 'Rejected by administrator' ? '' : note;
+};
+
 export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onShowToast }) => {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('review');
@@ -91,10 +107,12 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<QueueItem | null>(null);
   const [dismissedDuplicate, setDismissedDuplicate] = useState(false);
-  const [rejectOpen, setRejectOpen] = useState(false);
+  const [showRejectedHistory, setShowRejectedHistory] = useState(false);
+
+  // Rejection Modal State (shared by Review Queue & Reading Paths tab)
+  const [rejectTarget, setRejectTarget] = useState<RejectTarget | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectionNote, setRejectionNote] = useState('');
-  const [showRejectedHistory, setShowRejectedHistory] = useState(false);
 
   // Tab 2: Reading Paths Master-Detail + Create Modal State
   const [pathSearch, setPathSearch] = useState('');
@@ -171,7 +189,7 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
         key: `path:${p.id}`,
         kind: 'path',
         title: p.title,
-        note: p.rejection_note || 'Rejected'
+        note: p.rejection_note || null
       }));
     return [...rejectedPaths, ...rejectedBooks];
   }, [books, paths]);
@@ -226,9 +244,6 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
     if (activeQueueItem) {
       setDraft(JSON.parse(JSON.stringify(activeQueueItem)));
       setDismissedDuplicate(false);
-      setRejectOpen(false);
-      setRejectReason('');
-      setRejectionNote('');
     } else {
       setDraft(null);
     }
@@ -257,7 +272,8 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
       queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
       queryClient.invalidateQueries({ queryKey: ['admin-path-stops'] }),
       queryClient.invalidateQueries({ queryKey: ['books'] }),
-      queryClient.invalidateQueries({ queryKey: ['paths'] })
+      queryClient.invalidateQueries({ queryKey: ['paths'] }),
+      queryClient.invalidateQueries({ queryKey: ['my-reading-paths'] })
     ]);
 
   const mutation = useMutation({
@@ -290,6 +306,24 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
   const advanceSelection = (removedKey: string) => {
     const remaining = queueItems.filter((i) => i.key !== removedKey);
     setSelectedKey(remaining.length > 0 ? remaining[0].key : null);
+  };
+
+  const openRejectModal = (target: RejectTarget) => {
+    setRejectReason('');
+    setRejectionNote(
+      target.source === 'catalog-path'
+        ? sanitizeExistingNote(target.path.rejection_note)
+        : target.item.kind === 'path'
+          ? sanitizeExistingNote(target.item.data.rejection_note)
+          : ''
+    );
+    setRejectTarget(target);
+  };
+
+  const closeRejectModal = () => {
+    setRejectTarget(null);
+    setRejectReason('');
+    setRejectionNote('');
   };
 
   // Tab 1: Review Queue Actions
@@ -334,42 +368,56 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
     }
   };
 
-  const handleRejectClick = () => {
-    if (!draft) return;
-    if (draft.kind === 'book') {
-      mutation.mutate(async () => {
-        await saveAdminBook({
-          id: draft.data.id,
-          title: draft.data.title,
-          author_name: draft.data.author_name,
-          description: draft.data.description,
-          cover_url: draft.data.cover_url,
-          language: draft.data.language,
-          page_count: draft.data.page_count,
-          verification_status: 'rejected'
-        });
-        advanceSelection(draft.key);
-        onShowToast(`Rejected book “${draft.data.title}”.`);
-      });
-    } else {
-      setRejectOpen((prev) => !prev);
-    }
-  };
+  const handleConfirmReject = (event: FormEvent) => {
+    event.preventDefault();
+    if (!rejectTarget) return;
 
-  const canConfirmPathRejection = Boolean(rejectReason.trim() || rejectionNote.trim());
-
-  const handleConfirmPathReject = () => {
-    if (!draft || draft.kind !== 'path' || !canConfirmPathRejection) return;
     const combinedNote = [rejectReason.trim(), rejectionNote.trim()].filter(Boolean).join(' — ');
+    const targetKind =
+      rejectTarget.source === 'catalog-path' ? 'path' : rejectTarget.item.kind;
 
-    mutation.mutate(async () => {
-      await setPathReview(draft.data.id, 'rejected', userId, combinedNote);
-      advanceSelection(draft.key);
-      setRejectOpen(false);
-      setRejectReason('');
-      setRejectionNote('');
-      onShowToast(`Rejected reading path “${draft.data.title}”.`);
-    });
+    if (targetKind === 'path' && !combinedNote) {
+      return onShowToast('Select a reason or write a rejection note.');
+    }
+
+    if (rejectTarget.source === 'queue') {
+      const { item } = rejectTarget;
+      if (item.kind === 'book') {
+        mutation.mutate(async () => {
+          await saveAdminBook({
+            id: item.data.id,
+            title: item.data.title,
+            author_name: item.data.author_name,
+            description: item.data.description,
+            cover_url: item.data.cover_url,
+            language: item.data.language,
+            page_count: item.data.page_count,
+            verification_status: 'rejected'
+          });
+          advanceSelection(item.key);
+          closeRejectModal();
+          onShowToast(
+            combinedNote
+              ? `Rejected book “${item.data.title}” (${combinedNote}).`
+              : `Rejected book “${item.data.title}”.`
+          );
+        });
+      } else {
+        mutation.mutate(async () => {
+          await setPathReview(item.data.id, 'rejected', userId, combinedNote);
+          advanceSelection(item.key);
+          closeRejectModal();
+          onShowToast(`Rejected reading path “${item.data.title}”.`);
+        });
+      }
+    } else {
+      const { path } = rejectTarget;
+      mutation.mutate(async () => {
+        await setPathReview(path.id, 'rejected', userId, combinedNote || null);
+        closeRejectModal();
+        onShowToast(`Rejected reading path “${path.title}”.`);
+      });
+    }
   };
 
   const handleMergeDuplicate = () => {
@@ -401,13 +449,12 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
 
   const handleCatalogPathStatus = (status: 'approved' | 'pending' | 'rejected') => {
     if (!pathInspectorDraft) return;
+    if (status === 'rejected') {
+      openRejectModal({ source: 'catalog-path', path: pathInspectorDraft });
+      return;
+    }
     mutation.mutate(async () => {
-      await setPathReview(
-        pathInspectorDraft.id,
-        status,
-        userId,
-        status === 'rejected' ? pathInspectorDraft.rejection_note || 'Rejected by administrator' : null
-      );
+      await setPathReview(pathInspectorDraft.id, status, userId, null);
       onShowToast(`Marked reading path as ${status}.`);
     });
   };
@@ -749,75 +796,6 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
                   )}
                 </div>
 
-                {/* Rejection Note Drawer (Reading Paths only) */}
-                {draft.kind === 'path' && rejectOpen && (
-                  <div className="px-7 sm:px-8 py-6 bg-[#f0706d]/[0.05] space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs uppercase tracking-wider text-[#f0706d]">
-                        Reject Reading Path & Record Note for Creator
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setRejectOpen(false)}
-                        className="text-xs text-theme-muted hover:text-theme-main"
-                      >
-                        Close
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {REJECT_REASONS.map((reason) => {
-                        const active = rejectReason === reason;
-                        return (
-                          <button
-                            key={reason}
-                            type="button"
-                            onClick={() => setRejectReason(active ? '' : reason)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                              active
-                                ? 'bg-[#f0706d]/20 border-[#f0706d] text-[#f0706d]'
-                                : 'bg-theme-app border-theme text-theme-muted hover:text-theme-main'
-                            }`}
-                          >
-                            {reason}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-theme-muted mb-1.5">
-                        Rejection Note
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={rejectionNote}
-                        onChange={(e) => setRejectionNote(e.target.value)}
-                        placeholder="Explain to the path creator what needs improvement..."
-                        className="w-full rounded-xl border border-theme bg-theme-app px-4 py-2.5 text-sm text-theme-main focus:border-[#f0706d] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-end gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setRejectOpen(false)}
-                        className="h-10 px-4 rounded-xl bg-theme-subtle text-theme-muted hover:text-theme-main border border-theme text-sm font-medium"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canConfirmPathRejection || mutation.isPending}
-                        onClick={handleConfirmPathReject}
-                        className="h-10 px-5 rounded-xl bg-[#f0706d] hover:bg-[#f4827f] disabled:opacity-40 disabled:pointer-events-none text-[#0d0e11] text-sm font-semibold"
-                      >
-                        Confirm Rejection
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Action Footer */}
                 <div className="px-7 sm:px-8 pt-5 pb-6 flex flex-wrap items-center justify-between gap-3">
                   <button
@@ -840,12 +818,8 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
                     <button
                       type="button"
                       disabled={mutation.isPending}
-                      onClick={handleRejectClick}
-                      className={`h-10 inline-flex items-center justify-center gap-2 px-5 rounded-xl border border-[#f0706d] text-sm font-medium transition-colors ${
-                        draft.kind === 'path' && rejectOpen
-                          ? 'bg-[#f0706d]/15 text-[#f0706d]'
-                          : 'bg-transparent hover:bg-[#f0706d]/10 text-[#f0706d]'
-                      }`}
+                      onClick={() => openRejectModal({ source: 'queue', item: draft })}
+                      className="h-10 inline-flex items-center justify-center gap-2 px-5 rounded-xl border border-[#f0706d] bg-transparent hover:bg-[#f0706d]/10 text-[#f0706d] text-sm font-medium transition-colors"
                     >
                       <X className="w-4 h-4" />
                       <span>Reject</span>
@@ -993,17 +967,19 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
                           <span>Approve</span>
                         </button>
                       )}
-                      {pathInspectorDraft.status !== 'rejected' && (
-                        <button
-                          type="button"
-                          disabled={mutation.isPending}
-                          onClick={() => handleCatalogPathStatus('rejected')}
-                          className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#f0706d]/10 text-[#f0706d] border border-[#f0706d]/30 text-xs font-semibold hover:bg-[#f0706d]/20 transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Reject</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={mutation.isPending}
+                        onClick={() => handleCatalogPathStatus('rejected')}
+                        className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#f0706d]/10 text-[#f0706d] border border-[#f0706d]/30 text-xs font-semibold hover:bg-[#f0706d]/20 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>
+                          {pathInspectorDraft.status === 'rejected'
+                            ? 'Edit rejection note'
+                            : 'Reject'}
+                        </span>
+                      </button>
                     </div>
                   </div>
 
@@ -1206,7 +1182,7 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
                     />
                   </div>
 
-                  <div className="px-7 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="px-7 sm:p-8 py-5 flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="button"
                       onClick={() =>
@@ -1360,6 +1336,20 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
         </section>
       )}
 
+      {/* Rejection Modal */}
+      {rejectTarget && (
+        <RejectSubmissionModal
+          target={rejectTarget}
+          reason={rejectReason}
+          note={rejectionNote}
+          onChangeReason={setRejectReason}
+          onChangeNote={setRejectionNote}
+          onClose={closeRejectModal}
+          onSubmit={handleConfirmReject}
+          busy={mutation.isPending}
+        />
+      )}
+
       {/* Creation & Confirmation Modals */}
       {newBookModal && (
         <BookFormModal
@@ -1397,6 +1387,120 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
         />
       )}
     </main>
+  );
+};
+
+// =========================================================================
+// REJECTION MODAL
+// =========================================================================
+
+const RejectSubmissionModal = ({
+  target,
+  reason,
+  note,
+  onChangeReason,
+  onChangeNote,
+  onClose,
+  onSubmit,
+  busy
+}: {
+  target: RejectTarget;
+  reason: string;
+  note: string;
+  onChangeReason: (value: string) => void;
+  onChangeNote: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (event: FormEvent) => void;
+  busy: boolean;
+}) => {
+  const kind = target.source === 'catalog-path' ? 'path' : target.item.kind;
+  const title =
+    target.source === 'catalog-path' ? target.path.title : target.item.data.title;
+  const reasons = kind === 'path' ? PATH_REJECT_REASONS : BOOK_REJECT_REASONS;
+  const requiresNote = kind === 'path';
+  const canSubmit = !requiresNote || Boolean(reason.trim() || note.trim());
+
+  return (
+    <Modal>
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <span className="font-mono text-xs uppercase tracking-wider text-[#f0706d]">
+              {kind === 'path' ? 'Reject Reading Path' : 'Reject Book Submission'}
+            </span>
+            <h2 className="mt-1 font-display text-xl text-theme-main">
+              {title || 'Untitled Submission'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-theme-muted hover:text-theme-main"
+            aria-label="Close"
+          >
+            <X />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {reasons.map((preset) => {
+            const active = reason === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onChangeReason(active ? '' : preset)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                  active
+                    ? 'bg-[#f0706d]/20 border-[#f0706d] text-[#f0706d]'
+                    : 'bg-theme-app border-theme text-theme-muted hover:text-theme-main'
+                }`}
+              >
+                {preset}
+              </button>
+            );
+          })}
+        </div>
+
+        <div>
+          <label htmlFor="rejection-note-textarea" className="block text-xs text-theme-muted mb-1.5">
+            {kind === 'path'
+              ? 'Rejection Note for Creator (required)'
+              : 'Rejection Note (optional)'}
+          </label>
+          <textarea
+            id="rejection-note-textarea"
+            rows={4}
+            autoFocus
+            value={note}
+            onChange={(e) => onChangeNote(e.target.value)}
+            placeholder={
+              kind === 'path'
+                ? 'Explain to the path creator what needs improvement...'
+                : 'Optional note about why this book was rejected...'
+            }
+            className="w-full rounded-xl border border-theme bg-theme-app px-4 py-2.5 text-sm text-theme-main focus:border-[#f0706d] focus:outline-none"
+          />
+        </div>
+
+        <div className="pt-2 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-4 rounded-xl border border-theme text-sm font-semibold text-theme-main hover:bg-theme-subtle"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!canSubmit || busy}
+            className="h-10 px-5 rounded-xl bg-[#f0706d] hover:bg-[#f4827f] disabled:opacity-40 disabled:pointer-events-none text-[#0d0e11] text-sm font-semibold"
+          >
+            {busy ? 'Rejecting…' : 'Confirm Rejection'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 };
 

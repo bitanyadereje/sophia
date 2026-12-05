@@ -18,7 +18,7 @@ import {
   updateDiscussionReply,
 } from '../services/discussion.service';
 import { TagPicker } from '../../../components/TagPicker';
-import { loadTagCatalog, normalizeTags, tagSlug } from '../../../lib/contentTags';
+import { loadTagCatalog, normalizeCustomTags, tagSlug } from '../../../lib/contentTags';
 import { useBookmarks } from '../../saved/useBookmarks';
 
 interface DiscussionsViewProps {
@@ -430,13 +430,13 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const { t, isAmharic } = useLanguage();
   const queryClient = useQueryClient();
   const discussionsKey = ['discussion-feed'] as const;
-  const tagCatalogQuery = useQuery({ queryKey: ['content-tag-catalog'], queryFn: loadTagCatalog, staleTime: 60_000 });
+  const tagCatalogQuery = useQuery({
+    queryKey: ['content-tag-catalog'],
+    queryFn: loadTagCatalog,
+    staleTime: 60_000,
+  });
   const tagCatalog = tagCatalogQuery.data ?? [];
-  const discussionTagOptions = normalizeTags([
-    ...DISCUSSION_PRESET_TAGS,
-    ...tagCatalog.filter((tag) => tag.category === 'discussion_topic' || tag.category === 'content').map((tag) => tag.name),
-  ]);
-  const discussionFilters: (string | null)[] = [null, ...discussionTagOptions];
+  const discussionFilters: (string | null)[] = [null, ...DISCUSSION_PRESET_TAGS];
 
   // The open thread comes from the URL (/discussions/:id), passed down as targetQuestionId
   const navigate = useNavigate();
@@ -445,6 +445,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
   // Feed Search & Filter state
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
+  const [activeCustomTag, setActiveCustomTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'discussed'>('recent');
 
@@ -465,7 +466,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       const { name, avatar } = extractAuthor(
         post,
         isCurrentUserPost ? currentUser?.name || 'Reader' : 'Reader',
-        isCurrentUserPost ? currentUser?.avatar || '' : ''
+        isCurrentUserPost ? currentUser?.avatar || '' : '',
       );
 
       return {
@@ -476,6 +477,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         createdAt: post.created_at,
         topic: (post.topic || 'Reflections') as Question['topic'],
         tags: post.tags ?? (post.topic ? [post.topic] : []),
+        customTags: normalizeCustomTags(post.custom_tags ?? post.customTags ?? []).slice(0, 3),
         title: post.title || 'Discussion',
         body: post.content || '',
         repliesCount: Number(post.reply_count ?? replies.length),
@@ -483,7 +485,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         replies,
       };
     },
-    [currentUser?.avatar, currentUser?.id, currentUser?.name]
+    [currentUser?.avatar, currentUser?.id, currentUser?.name],
   );
 
   const {
@@ -526,7 +528,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
   const questions = useMemo<Question[]>(
     () => discussionsData?.pages.flat() ?? [],
-    [discussionsData]
+    [discussionsData],
   );
 
   const updateFeed = (update: (question: Question) => Question | null) => {
@@ -538,10 +540,10 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               page.flatMap((question) => {
                 const next = update(question);
                 return next ? [next] : [];
-              })
+              }),
             ),
           }
-        : old
+        : old,
     );
   };
 
@@ -553,7 +555,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         staleTime: 30_000,
       });
     },
-    [queryClient]
+    [queryClient],
   );
 
   const { data: threadData = [], isPending: isThreadPending } = useQuery({
@@ -568,7 +570,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     queryFn: () =>
       loadCurrentUserPostLikes(
         threadData.map((reply) => reply.id),
-        currentUser?.id
+        currentUser?.id,
       ),
     enabled: Boolean(activeThreadId && currentUser?.id && threadData.length),
     staleTime: 30_000,
@@ -621,7 +623,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         updateFeed((question) =>
           question.id === activeThreadId
             ? { ...question, repliesCount: Math.max(0, question.repliesCount - 1) }
-            : question
+            : question,
         );
       }
       return { previous };
@@ -634,10 +636,47 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       void queryClient.invalidateQueries({ queryKey: ['discussion-thread', activeThreadId] }),
   });
 
+  const [inlineReplyingId, setInlineReplyingId] = useState<string | null>(null);
+  const [threadReplyInput, setThreadReplyInput] = useState('');
+  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const [isNewQuestionModalOpen, setIsNewQuestionModalOpen] = useState(false);
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
+  const [newTitle, setNewTitle] = useState('');
+  const [newBody, setNewBody] = useState('');
+  const [newTags, setNewTags] = useState<string[]>(['Early Texts']);
+  const [newCustomTags, setNewCustomTags] = useState<string[]>([]);
+  const [customTagInput, setCustomTagInput] = useState('');
+
+  const suggestedCustomTags = useMemo(() => {
+    const existingPool = normalizeCustomTags(questions.flatMap((q) => q.customTags ?? []));
+    const chosenSlugs = new Set(newCustomTags.map((t) => tagSlug(t)));
+    const query = customTagInput.trim().toLowerCase();
+    return existingPool
+      .filter((tag) => !chosenSlugs.has(tagSlug(tag)))
+      .filter((tag) => (!query ? true : tag.toLowerCase().includes(query)))
+      .slice(0, 6);
+  }, [questions, newCustomTags, customTagInput]);
+
+  const addCustomTagValue = (rawValue: string) => {
+    if (newCustomTags.length >= 3) {
+      onShowToast('Maximum of 3 custom tags per discussion.');
+      return;
+    }
+    const normalized = normalizeCustomTags([...newCustomTags, rawValue]).slice(0, 3);
+    setNewCustomTags(normalized);
+    setCustomTagInput('');
+  };
+
+  const removeCustomTagValue = (target: string) => {
+    setNewCustomTags((prev) => prev.filter((t) => tagSlug(t) !== tagSlug(target)));
+  };
+
   const createDiscussionMutation = useMutation({
-    mutationFn: (data: { title: string; body: string; tags: string[] }) =>
-      createDiscussion(currentUser!.id, data.title, data.body, data.tags),
+    mutationFn: (data: { title: string; body: string; tags: string[]; customTags: string[] }) =>
+      createDiscussion(currentUser!.id, data.title, data.body, data.tags, data.customTags),
     onSuccess: (created, variables) => {
+      const normalizedCustom = normalizeCustomTags(variables.customTags).slice(0, 3);
       void queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       queryClient.setQueryData<any>(discussionsKey, (old: any) =>
         old
@@ -650,6 +689,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                         ...created,
                         topic: variables.tags[0] || 'Reflections',
                         tags: variables.tags,
+                        custom_tags: normalizedCustom,
                         user_id: currentUser?.id,
                         author: {
                           name: currentUser?.name || 'Reader',
@@ -658,30 +698,22 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                       }),
                       ...page,
                     ]
-                  : page
+                  : page,
               ),
             }
-          : old
+          : old,
       );
       onShowToast('Question posted!');
       navigate(`/discussions/${created.id}`, { state: { fromList: true } });
       setNewTitle('');
       setNewBody('');
+      setNewCustomTags([]);
+      setCustomTagInput('');
       setEditingQuestion(null);
       setIsNewQuestionModalOpen(false);
     },
     onError: (error: any) => onShowToast(error?.message || 'Could not post question.'),
   });
-
-  const [inlineReplyingId, setInlineReplyingId] = useState<string | null>(null);
-  const [threadReplyInput, setThreadReplyInput] = useState('');
-  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const [isNewQuestionModalOpen, setIsNewQuestionModalOpen] = useState(false);
-  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
-  const [newTitle, setNewTitle] = useState('');
-  const [newBody, setNewBody] = useState('');
-  const [newTags, setNewTags] = useState<string[]>(['Early Texts']);
 
   // Reset thread UI whenever the open thread changes (including browser Back/Forward)
   useEffect(() => {
@@ -697,7 +729,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const threadReplies = useMemo(() => {
     const byParent = new Map<string, typeof threadData>();
     threadData.forEach((reply) =>
-      byParent.set(reply.parent_id!, [...(byParent.get(reply.parent_id!) ?? []), reply])
+      byParent.set(reply.parent_id!, [...(byParent.get(reply.parent_id!) ?? []), reply]),
     );
 
     const build = (parentId: string): QuestionReply[] =>
@@ -706,7 +738,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         const { name, avatar } = extractAuthor(
           reply,
           isCurrentUserReply ? currentUser?.name || 'Reader' : 'Reader',
-          isCurrentUserReply ? currentUser?.avatar || '' : ''
+          isCurrentUserReply ? currentUser?.avatar || '' : '',
         );
 
         return {
@@ -770,8 +802,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     if (!activeQuestion) return [];
     const candidates = questions.filter(
       (q) =>
-        q.id !== activeQuestion.id &&
-        !q.title.toLowerCase().startsWith('discussion:')
+        q.id !== activeQuestion.id && !q.title.toLowerCase().startsWith('discussion:'),
     );
     const sameTopic = candidates.filter((q) => q.topic === activeQuestion.topic);
     const otherTopics = candidates.filter((q) => q.topic !== activeQuestion.topic);
@@ -811,7 +842,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       updateFeed((question) =>
         question.id === id
           ? { ...question, likesCount: Math.max(0, question.likesCount + (isLiked ? -1 : 1)) }
-          : question
+          : question,
       );
       onShowToast(isLiked ? 'Like removed' : 'Liked discussion');
     } catch (error: any) {
@@ -837,7 +868,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const handleDirectNestedReply = async (
     parentId: string,
     replyToAuthor: string,
-    text: string
+    text: string,
   ) => {
     if (!currentUser?.id) {
       onShowToast('You must be signed in to reply.');
@@ -850,7 +881,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         updateFeed((question) =>
           question.id === activeThreadId
             ? { ...question, repliesCount: question.repliesCount + 1 }
-            : question
+            : question,
         );
       }
       onShowToast(`Replied to ${replyToAuthor}`);
@@ -903,7 +934,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       updateFeed((question) =>
         question.id === activeQuestion.id
           ? { ...question, repliesCount: question.repliesCount + 1 }
-          : question
+          : question,
       );
       onShowToast('Reflection posted to thread');
       setThreadReplyInput('');
@@ -918,6 +949,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setNewTitle('');
     setNewBody('');
     setNewTags(['Early Texts']);
+    setNewCustomTags([]);
+    setCustomTagInput('');
     setIsNewQuestionModalOpen(true);
   };
 
@@ -930,6 +963,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setNewTitle(q.title);
     setNewBody(q.body);
     setNewTags(q.tags?.length ? q.tags : [q.topic]);
+    setNewCustomTags(normalizeCustomTags(q.customTags ?? []).slice(0, 3));
+    setCustomTagInput('');
     setIsNewQuestionModalOpen(true);
   };
 
@@ -957,6 +992,10 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     e.preventDefault();
     if (!newTitle.trim()) return;
 
+    const pendingCustom = customTagInput.trim()
+      ? normalizeCustomTags([...newCustomTags, customTagInput]).slice(0, 3)
+      : newCustomTags.slice(0, 3);
+
     if (editingQuestion) {
       if (!currentUser?.id) {
         onShowToast('You must be signed in to edit a discussion.');
@@ -968,13 +1007,21 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
           currentUser.id,
           newTitle,
           newBody,
-          newTags
+          newTags,
+          pendingCustom,
         );
         void queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
         updateFeed((question) =>
           question.id === editingQuestion.id
-            ? { ...question, title: newTitle, body: newBody, topic: newTags[0] || 'Reflections', tags: newTags }
-            : question
+            ? {
+                ...question,
+                title: newTitle,
+                body: newBody,
+                topic: newTags[0] || 'Reflections',
+                tags: newTags,
+                customTags: pendingCustom,
+              }
+            : question,
         );
         onShowToast('Discussion updated');
       } catch (error: any) {
@@ -991,27 +1038,39 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
         title: newTitle,
         body: newBody,
         tags: newTags,
+        customTags: pendingCustom,
       });
+      return;
     }
 
     setNewTitle('');
     setNewBody('');
     setNewTags(['Early Texts']);
+    setNewCustomTags([]);
+    setCustomTagInput('');
     setEditingQuestion(null);
     setIsNewQuestionModalOpen(false);
   };
 
   const sortedAndFilteredQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
-      const tags = q.tags?.length ? q.tags : [q.topic];
-      if (selectedTopic && !tags.some((tag) => tagSlug(tag) === tagSlug(selectedTopic))) return false;
+      const presetTags = q.tags?.length ? q.tags : [q.topic];
+      const customTags = q.customTags ?? [];
+
+      if (selectedTopic && !presetTags.some((tag) => tagSlug(tag) === tagSlug(selectedTopic))) {
+        return false;
+      }
+      if (activeCustomTag && !customTags.some((tag) => tagSlug(tag) === tagSlug(activeCustomTag))) {
+        return false;
+      }
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
+        const searchableTags = [...presetTags, ...customTags];
         return (
           q.title.toLowerCase().includes(query) ||
           q.body.toLowerCase().includes(query) ||
           q.author.toLowerCase().includes(query) ||
-          tags.some((tag) => tag.toLocaleLowerCase().includes(query))
+          searchableTags.some((tag) => tag.toLocaleLowerCase().includes(query))
         );
       }
       return true;
@@ -1037,11 +1096,11 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
       return recentFirst;
     });
-  }, [questions, selectedTopic, searchQuery, sortBy]);
+  }, [questions, selectedTopic, activeCustomTag, searchQuery, sortBy]);
 
   const totalDisplayedContributions = Math.max(
     activeQuestion?.repliesCount || 0,
-    countAllReplies(threadReplies)
+    countAllReplies(threadReplies),
   );
 
   if (activeThreadId && !activeQuestion && isFeedPending) {
@@ -1199,11 +1258,26 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               {/* Anchored Symposium Prompt Card */}
               <article className="bg-theme-surface rounded-2xl p-6 sm:p-8 border border-[#c8a256]/25 shadow-sm flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-sans font-semibold tracking-wide text-[#dfba69]">
-                    {(activeQuestion.tags?.length ? activeQuestion.tags : [activeQuestion.topic]).map((tag) => (
-                      <span key={tagSlug(tag)} className="rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(activeQuestion.tags?.length ? activeQuestion.tags : [activeQuestion.topic]).map(
+                      (tag) => (
+                        <span
+                          key={`preset-${tagSlug(tag)}`}
+                          className="rounded-full border border-theme bg-theme-subtle px-2.5 py-1 text-[10px] font-sans font-semibold text-theme-accent"
+                        >
+                          {tag}
+                        </span>
+                      ),
+                    )}
+                    {(activeQuestion.customTags ?? []).map((tag) => (
+                      <span
+                        key={`custom-${tagSlug(tag)}`}
+                        className="rounded-full border border-[#c8a256]/40 bg-[#362c1b] text-[#dfba69] px-2.5 py-1 text-[10px] font-sans"
+                      >
+                        {tag}
+                      </span>
                     ))}
-                  </span>
+                  </div>
 
                   {activeQuestion.bookTitle && (
                     <div className="flex items-center gap-1.5 text-xs text-theme-muted font-serif">
@@ -1517,9 +1591,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                     forum
                   </span>
                   <span>{isAmharic ? 'የመጽሐፍ ሴሚናሮች' : 'Book Seminars'}</span>
-                  <span className="material-symbols-outlined text-[13px] text-theme-subtle group-hover:text-theme-main transition-colors">
-                    {/* arrow_forward */}
-                  </span>
                 </button>
               </div>
             </div>
@@ -1550,8 +1621,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-              <div className="flex min-w-0 flex-wrap gap-1.5">
+            <div className="flex items-center justify-between gap-2 pb-1">
+              <div className="flex min-w-0 flex-nowrap overflow-x-auto gap-1.5">
                 {discussionFilters.map((topic) => {
                   let label = topic ?? 'All';
                   if (isAmharic) {
@@ -1565,9 +1636,12 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                     <button
                       key={topic ?? '__all_topics__'}
                       type="button"
-                      onClick={() => setSelectedTopic(topic)}
-                      className={`text-[11px] font-label-md px-3 py-1.5 rounded-full whitespace-nowrap transition-all cursor-pointer ${
-                        selectedTopic === topic
+                      onClick={() => {
+                        setSelectedTopic(topic);
+                        setActiveCustomTag(null);
+                      }}
+                      className={`text-[11px] font-label-md px-3 py-1.5 rounded-full whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                        selectedTopic === topic && !activeCustomTag
                           ? 'bg-theme-main text-white font-semibold shadow-xs'
                           : 'bg-theme-subtle text-theme-muted hover:bg-theme-muted'
                       }`}
@@ -1581,7 +1655,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSortBy(sortBy === 'recent' ? 'discussed' : 'recent')}
-                className="text-[11px] font-label-md text-theme-muted hover:text-theme-main flex items-center gap-1 whitespace-nowrap pl-2 cursor-pointer"
+                className="text-[11px] font-label-md text-theme-muted hover:text-theme-main flex items-center gap-1 whitespace-nowrap pl-2 shrink-0 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[14px]">swap_vert</span>
                 <span>
@@ -1596,10 +1670,63 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               </button>
             </div>
 
-            {tagCatalogQuery.isPending && <p className="text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading available tags…'}</p>}
-            {tagCatalogQuery.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
-            {isFeedPending && <p role="status" className="py-4 text-center text-sm text-theme-muted">{isAmharic ? 'ውይይቶችን በመጫን ላይ…' : 'Loading discussions…'}</p>}
-            {isFeedError && <div role="alert" className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-700"><span>{isAmharic ? 'ውይይቶችን መጫን አልተቻለም።' : 'Could not load discussions.'}</span><button type="button" onClick={() => void refetchFeed()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
+            {activeCustomTag && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#c8a256]/35 bg-theme-surface px-3.5 py-2 text-xs font-sans">
+                <div className="flex items-center gap-2 text-theme-main">
+                  <span className="text-theme-muted">
+                    {isAmharic ? 'የተመረጠ ብጁ መለያ፡' : 'Custom tag filter:'}
+                  </span>
+                  <span className="rounded-full bg-[#362c1b] text-[#dfba69] border border-[#c8a256]/40 px-2.5 py-0.5 font-medium">
+                    {activeCustomTag}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveCustomTag(null)}
+                  className="text-theme-muted hover:text-theme-main underline cursor-pointer"
+                >
+                  {isAmharic ? 'አጽዳ' : 'Clear'}
+                </button>
+              </div>
+            )}
+
+            {tagCatalogQuery.isPending && (
+              <p className="text-xs text-theme-muted">
+                {isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading available tags…'}
+              </p>
+            )}
+            {tagCatalogQuery.isError && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-600">
+                <span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span>
+                <button
+                  type="button"
+                  onClick={() => void tagCatalogQuery.refetch()}
+                  className="min-h-10 underline"
+                >
+                  {isAmharic ? 'እንደገና ሞክር' : 'Retry'}
+                </button>
+              </div>
+            )}
+            {isFeedPending && (
+              <p role="status" className="py-4 text-center text-sm text-theme-muted">
+                {isAmharic ? 'ውይይቶችን በመጫን ላይ…' : 'Loading discussions…'}
+              </p>
+            )}
+            {isFeedError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-700"
+              >
+                <span>{isAmharic ? 'ውይይቶችን መጫን አልተቻለም።' : 'Could not load discussions.'}</span>
+                <button
+                  type="button"
+                  onClick={() => void refetchFeed()}
+                  className="min-h-10 underline"
+                >
+                  {isAmharic ? 'እንደገና ሞክር' : 'Retry'}
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {sortedAndFilteredQuestions.map((q) => {
@@ -1607,6 +1734,15 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 const saved = isSaved(q.id);
                 const likesCount = q.likesCount;
                 const totalReplies = q.repliesCount;
+
+                const presetTags = q.tags?.length ? q.tags : [q.topic];
+                const customTags = q.customTags ?? [];
+                const combinedTags = [
+                  ...presetTags.map((label) => ({ label, isCustom: false })),
+                  ...customTags.map((label) => ({ label, isCustom: true })),
+                ];
+                const visiblePills = combinedTags.slice(0, 3);
+                const overflowCount = Math.max(0, combinedTags.length - 3);
 
                 return (
                   <article
@@ -1616,29 +1752,56 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                     className="bg-theme-surface rounded-xl p-4 sm:p-5 border border-theme shadow-xs hover:border-theme-accent/60 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-3 group"
                   >
                     <div className="flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <AvatarWithFallback
                             src={q.authorAvatar}
                             name={q.author}
                             sizeClass="w-7 h-7"
                           />
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <span className="font-semibold text-theme-main font-serif">
+                          <div className="flex items-center gap-1.5 text-xs truncate">
+                            <span className="font-semibold text-theme-main font-serif truncate">
                               {q.author}
                             </span>
                             <span className="text-theme-subtle">·</span>
-                            <span className="text-theme-subtle text-[11px] font-sans">
+                            <span className="text-theme-subtle text-[11px] font-sans whitespace-nowrap">
                               {q.timeAgo}
                             </span>
                           </div>
                         </div>
+                      </div>
 
-                        <div className="flex max-w-[55%] flex-wrap justify-end gap-1">
-                          {(q.tags?.length ? q.tags : [q.topic]).map((tag) => (
-                            <span key={tagSlug(tag)} className="max-w-full break-words rounded-full border border-theme bg-theme-subtle px-2 py-1 text-[10px] text-theme-accent">{tag}</span>
-                          ))}
-                        </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {visiblePills.map((pill) =>
+                          pill.isCustom ? (
+                            <button
+                              key={`custom-${tagSlug(pill.label)}`}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTopic(null);
+                                setActiveCustomTag((prev) =>
+                                  prev && tagSlug(prev) === tagSlug(pill.label) ? null : pill.label,
+                                );
+                              }}
+                              className="rounded-full border border-[#c8a256]/40 bg-[#362c1b]/80 text-[#dfba69] hover:border-[#dfba69] px-2.5 py-0.5 text-[10px] font-sans cursor-pointer transition-colors"
+                            >
+                              {pill.label}
+                            </button>
+                          ) : (
+                            <span
+                              key={`preset-${tagSlug(pill.label)}`}
+                              className="rounded-full border border-theme bg-theme-subtle px-2.5 py-0.5 text-[10px] text-theme-accent"
+                            >
+                              {pill.label}
+                            </span>
+                          ),
+                        )}
+                        {overflowCount > 0 && (
+                          <span className="rounded-full border border-theme bg-theme-subtle/70 px-2 py-0.5 text-[10px] font-sans text-theme-muted">
+                            +{overflowCount}
+                          </span>
+                        )}
                       </div>
 
                       <h3 className="font-serif text-[15px] sm:text-[16px] font-bold text-theme-main leading-snug group-hover:text-theme-accent transition-colors">
@@ -1789,8 +1952,28 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
             <div className="mt-4 space-y-4">
               <div>
-                {tagCatalogQuery.isPending && <p role="status" className="mb-2 text-xs text-theme-muted">{isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading tag catalog…'}</p>}
-                {tagCatalogQuery.isError && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-red-600"><span>{isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}</span><button type="button" onClick={() => void tagCatalogQuery.refetch()} className="min-h-10 underline">{isAmharic ? 'እንደገና ሞክር' : 'Retry'}</button></div>}
+                {tagCatalogQuery.isPending && (
+                  <p role="status" className="mb-2 text-xs text-theme-muted">
+                    {isAmharic ? 'መለያዎች በመጫን ላይ…' : 'Loading tag catalog…'}
+                  </p>
+                )}
+                {tagCatalogQuery.isError && (
+                  <div
+                    role="alert"
+                    className="mb-2 flex flex-wrap items-center gap-2 text-xs text-red-600"
+                  >
+                    <span>
+                      {isAmharic ? 'መለያዎች አልተጫኑም።' : 'Could not load existing tags.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void tagCatalogQuery.refetch()}
+                      className="min-h-10 underline"
+                    >
+                      {isAmharic ? 'እንደገና ሞክር' : 'Retry'}
+                    </button>
+                  </div>
+                )}
                 <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1.5">
                   {isAmharic ? 'የክፍል ዓይነት' : 'Topic Category'}
                 </label>
@@ -1799,10 +1982,96 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   value={newTags}
                   onChange={setNewTags}
                   presets={DISCUSSION_PRESET_TAGS}
-                  availableTags={tagCatalog.filter((tag) => tag.category === 'discussion_topic' || tag.category === 'content').map((tag) => tag.name)}
+                  availableTags={tagCatalog
+                    .filter(
+                      (tag) => tag.category === 'discussion_topic' || tag.category === 'content',
+                    )
+                    .map((tag) => tag.name)}
                   isAmharic={isAmharic}
-                  presetLabels={isAmharic ? { 'Early Texts': 'ቀደምት ጽሑፎች', Philosophy: 'ፍልስፍና', Reflections: 'ማሰላሰያዎች', History: 'ታሪክ' } : undefined}
+                  presetLabels={
+                    isAmharic
+                      ? {
+                          'Early Texts': 'ቀደምት ጽሑፎች',
+                          Philosophy: 'ፍልስፍና',
+                          Reflections: 'ማሰላሰያዎች',
+                          History: 'ታሪክ',
+                        }
+                      : undefined
+                  }
                 />
+              </div>
+
+              <div className="pt-2 border-t border-theme/60">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold">
+                    {isAmharic ? 'ብጁ መለያዎች (እስከ 3)' : 'Custom Tags (Max 3)'}
+                  </label>
+                  <span className="text-[11px] font-sans text-theme-muted tabular-nums">
+                    {newCustomTags.length}/3
+                  </span>
+                </div>
+
+                {newCustomTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {newCustomTags.map((tag) => (
+                      <span
+                        key={tagSlug(tag)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#c8a256]/40 bg-[#362c1b] text-[#dfba69] px-2.5 py-0.5 text-xs font-sans"
+                      >
+                        <span>{tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeCustomTagValue(tag)}
+                          aria-label={`Remove ${tag}`}
+                          className="hover:text-white cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  disabled={newCustomTags.length >= 3}
+                  value={customTagInput}
+                  onChange={(e) => setCustomTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      if (customTagInput.trim()) addCustomTagValue(customTagInput);
+                    }
+                  }}
+                  placeholder={
+                    newCustomTags.length >= 3
+                      ? isAmharic
+                        ? 'ከፍተኛው 3 ብጁ መለያዎች ደርሰዋል'
+                        : 'Limit of 3 custom tags reached'
+                      : isAmharic
+                      ? 'ብጁ መለያ ጽፈው Enter ይጫኑ…'
+                      : 'Type a custom tag and press Enter…'
+                  }
+                  className="w-full bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-xs sm:text-sm text-theme-main focus:outline-none focus:border-theme-accent disabled:opacity-50"
+                />
+
+                {newCustomTags.length < 3 && suggestedCustomTags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="text-[10px] font-sans text-theme-muted">
+                      {isAmharic ? 'ምክሮች፡' : 'Suggestions:'}
+                    </span>
+                    {suggestedCustomTags.map((suggestion) => (
+                      <button
+                        key={tagSlug(suggestion)}
+                        type="button"
+                        onClick={() => addCustomTagValue(suggestion)}
+                        className="rounded-full border border-theme bg-theme-app/60 hover:border-[#c8a256]/50 px-2 py-0.5 text-[10px] font-sans text-theme-main cursor-pointer transition-colors"
+                      >
+                        + {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

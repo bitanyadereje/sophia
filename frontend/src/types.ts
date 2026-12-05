@@ -85,6 +85,7 @@ export interface DiscussionPost {
   updated_at: string;
   like_count: number;
   reply_count: number;
+  custom_tags: string[];
 }
 
 export interface PostLike {
@@ -107,7 +108,6 @@ export interface Review {
   updated_at: string;
   like_count: number;
   comment_count: number;
-  tags?: string[];
 }
 
 export interface ReviewComment {
@@ -193,7 +193,15 @@ export interface SavedPost {
 // Not in the database. Used only by the frontend.
 // ============================================================
 
-export type ThemeMode = 'light' | 'navy' | 'burgundy' | 'gray' | 'brown' | 'vintage' | 'dark' | 'cream';
+export type ThemeMode =
+  | 'light'
+  | 'navy'
+  | 'burgundy'
+  | 'gray'
+  | 'brown'
+  | 'vintage'
+  | 'dark'
+  | 'cream';
 
 export type ScreenId =
   | 'home'
@@ -265,6 +273,7 @@ export interface Question {
   createdAt?: string;
   topic: string;
   tags?: string[];
+  customTags?: string[];
   title: string;
   body: string;
   repliesCount: number;

@@ -85,9 +85,6 @@ const BTN_SAVED = `${BTN_BASE} border border-theme-accent/40 bg-theme-accent-lig
 const BADGE =
   'rounded-md border border-theme bg-theme-subtle px-2.5 py-0.5 font-sans text-xs font-semibold text-theme-accent';
 
-// =========================================================================
-// REUSABLE THEME-AWARE POPOVER SELECT
-// =========================================================================
 interface PopoverOption<T extends string> {
   value: T;
   label: string;
@@ -203,6 +200,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
   canCreatePaths,
   onSelectBook,
   books,
+  isAdmin = false,
   bookStatuses,
   onCreateBook,
 }) => {
@@ -222,7 +220,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
 
   const { isSaved, toggle: toggleSave } = useBookmarks(userId, 'path', onShowToast);
 
-  // Active trail selection (defaults to first saved path or first available path)
   const [enrolledPathId, setEnrolledPathId] = useState<string | null>(null);
   const effectiveEnrolledPath = useMemo(() => {
     if (enrolledPathId) {
@@ -241,27 +238,23 @@ export const PathsView: React.FC<PathsViewProps> = ({
   const activePath =
     paths.find((path) => path.id === selectedPathId) ?? selectedSubmissionPath ?? effectiveEnrolledPath;
 
-  // Load stations for the Detail View path
   const { data: detailPathBooks = [], isPending: areDetailBooksPending } = useQuery({
     queryKey: ['reading-path-books', activePath?.id],
     queryFn: () => loadReadingPathBooks(activePath!.id),
     enabled: isDetailView && Boolean(activePath?.id),
   });
 
-  // Load stations for the Active Trail hero card on the List View
   const { data: heroPathBooks = [], isPending: areHeroBooksPending } = useQuery({
     queryKey: ['reading-path-books', effectiveEnrolledPath?.id],
     queryFn: () => loadReadingPathBooks(effectiveEnrolledPath!.id),
     enabled: !isDetailView && Boolean(effectiveEnrolledPath?.id),
   });
 
-  // Discovery filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<'All' | 'Patristic' | 'Monastic' | 'Historical'>('All');
   const [selectedDifficulty, setSelectedDifficulty] = useState<'all' | Difficulty>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'title'>('newest');
 
-  // Create Path Modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingPath, setEditingPath] = useState<ReadingPath | null>(null);
   const [selectedStops, setSelectedStops] = useState<NewPathStopInput[]>([]);
@@ -273,7 +266,8 @@ export const PathsView: React.FC<PathsViewProps> = ({
     difficulty: 'beginner' as Difficulty,
   });
 
-  // Quick-add book inside modal
+  const [pathToDelete, setPathToDelete] = useState<ReadingPath | null>(null);
+
   const [isNewBookOpen, setIsNewBookOpen] = useState(false);
   const [createdBooks, setCreatedBooks] = useState<Record<string, { title: string; author_name: string }>>({});
   const [newBookTitle, setNewBookTitle] = useState('');
@@ -406,9 +400,10 @@ export const PathsView: React.FC<PathsViewProps> = ({
   });
 
   const updatePathMutation = useMutation({
-    mutationFn: () =>
-      updateReadingPath(
-        editingPath!.id,
+    mutationFn: async () => {
+      if (!editingPath) throw new Error('No reading path selected to update.');
+      return updateReadingPath(
+        editingPath.id,
         {
           title: newPath.title,
           description: newPath.description,
@@ -416,30 +411,43 @@ export const PathsView: React.FC<PathsViewProps> = ({
           difficulty: newPath.difficulty,
         },
         selectedStops,
-      ),
+      );
+    },
     onSuccess: async () => {
+      const updatedId = editingPath?.id;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['paths'] }),
         queryClient.invalidateQueries({ queryKey: ['my-reading-paths'] }),
+        ...(updatedId ? [queryClient.invalidateQueries({ queryKey: ['reading-path-books', updatedId] })] : []),
       ]);
       setIsCreateModalOpen(false);
       setEditingPath(null);
       setSelectedStops([]);
-      onShowToast(isAmharic ? 'የንባብ መንገዱ ለድጋሚ ግምገማ ተልኳል።' : 'Reading path updated and resubmitted for review.');
+      onShowToast(
+        isAmharic
+          ? 'የንባብ መንገዱ ለድጋሚ ግምገማ ተልኳል።'
+          : 'Reading path updated and resubmitted for review.',
+      );
     },
-    onError: (error) => onShowToast(error instanceof Error ? error.message : 'Could not update reading path.'),
+    onError: (error) =>
+      onShowToast(error instanceof Error ? error.message : 'Could not update reading path.'),
   });
 
   const deletePathMutation = useMutation({
-    mutationFn: deleteReadingPath,
+    mutationFn: async (pathId: string) => deleteReadingPath(pathId),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['paths'] }),
         queryClient.invalidateQueries({ queryKey: ['my-reading-paths'] }),
       ]);
+      setPathToDelete(null);
       onShowToast(isAmharic ? 'የንባብ መንገዱ ተሰርዟል።' : 'Reading path deleted.');
+      onNavigate('paths');
     },
-    onError: (error) => onShowToast(error instanceof Error ? error.message : 'Could not delete reading path.'),
+    onError: (error) => {
+      setPathToDelete(null);
+      onShowToast(error instanceof Error ? error.message : 'Could not delete reading path.');
+    },
   });
 
   const openEditPath = async (path: ReadingPath) => {
@@ -457,8 +465,40 @@ export const PathsView: React.FC<PathsViewProps> = ({
       );
       setIsCreateModalOpen(true);
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : 'Could not load reading path for editing.');
+      onShowToast(
+        error instanceof Error ? error.message : 'Could not load reading path for editing.',
+      );
     }
+  };
+
+  const handlePathFormSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!newPath.title.trim() || !newPath.topic.trim()) {
+      onShowToast(isAmharic ? 'ርዕስ እና ርዕሰ ጉዳይ ያስገቡ።' : 'Title and topic are required.');
+      return;
+    }
+    if (editingPath) {
+      updatePathMutation.mutate();
+    } else {
+      if (selectedStops.length === 0) {
+        onShowToast(isAmharic ? 'ቢያንስ አንድ መጽሐፍ ይምረጡ።' : 'Add at least one book to the path.');
+        return;
+      }
+      createPathMutation.mutate();
+    }
+  };
+
+  const handleDeleteClick = (path: ReadingPath) => {
+    if (!path?.id) {
+      onShowToast('Missing reading path ID.');
+      return;
+    }
+    setPathToDelete(path);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!pathToDelete?.id) return;
+    deletePathMutation.mutate(pathToDelete.id);
   };
 
   const buildStations = (rows: typeof detailPathBooks): TrailStation[] =>
@@ -484,11 +524,18 @@ export const PathsView: React.FC<PathsViewProps> = ({
     onNavigate('path-detail');
   };
 
-  const canManageActivePath = Boolean(
+  const canDeleteActivePath = Boolean(
     userId &&
       activePath &&
-      activePath.creator_id === userId &&
-      (activePath.status === 'pending' || activePath.status === 'rejected'),
+      (activePath.creator_id === userId || isAdmin) &&
+      (activePath.status === 'pending' || activePath.status === 'rejected' || isAdmin),
+  );
+
+  const canResubmitRejectedPath = Boolean(
+    userId &&
+      activePath &&
+      (activePath.creator_id === userId || isAdmin) &&
+      activePath.status === 'rejected',
   );
 
   const handleSetActiveTrail = (pathId: string) => {
@@ -587,14 +634,11 @@ export const PathsView: React.FC<PathsViewProps> = ({
     { value: 'title', label: isAmharic ? 'በፊደል' : 'A–Z' },
   ];
 
-  // =========================================================================
-  // DETAIL VIEW: TRAIL OF BOOKS
-  // =========================================================================
   if (isDetailView) {
     if (!activePath) {
       return (
         <div className="flex min-h-screen items-center justify-center bg-theme-app pt-16 font-sans text-sm text-theme-muted">
-          {isPathsPending ? 'Loading reading path...' : 'Reading path not found.'}
+          {isPathsPending || areMyPathsPending ? 'Loading reading path...' : 'Reading path not found.'}
         </div>
       );
     }
@@ -613,7 +657,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
     return (
       <div className="flex min-h-screen flex-col bg-theme-app pt-16 pb-28 text-theme-body transition-colors duration-200 md:pb-16">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-4 pb-12 sm:px-6 sm:pt-6 lg:max-w-5xl lg:px-8">
-          {/* Top bar navigation */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button type="button" onClick={() => onBack ? onBack() : onNavigate('paths')} className={BTN_SECONDARY}>
               <span className="material-symbols-outlined text-[18px]">arrow_back</span>
@@ -621,35 +664,39 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </button>
 
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleSetActiveTrail(activePath.id)}
-                aria-pressed={isCurrentActive}
-                className={isCurrentActive ? BTN_SAVED : BTN_PRIMARY}
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  {isCurrentActive ? 'check' : 'directions_walk'}
-                </span>
-                <span>
-                  {isCurrentActive
-                    ? isAmharic
-                      ? 'ንቁ መንገድ'
-                      : 'Active trail'
-                    : isAmharic
-                    ? 'ይህን መንገድ ጀምር'
-                    : 'Walk this path'}
-                </span>
-              </button>
+              {activePath.status === 'approved' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSetActiveTrail(activePath.id)}
+                    aria-pressed={isCurrentActive}
+                    className={isCurrentActive ? BTN_SAVED : BTN_PRIMARY}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {isCurrentActive ? 'check' : 'directions_walk'}
+                    </span>
+                    <span>
+                      {isCurrentActive
+                        ? isAmharic
+                          ? 'ንቁ መንገድ'
+                          : 'Active trail'
+                        : isAmharic
+                        ? 'ይህን መንገድ ጀምር'
+                        : 'Walk this path'}
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => toggleSave(activePath.id)}
-                aria-pressed={pathSaved}
-                className={pathSaved ? BTN_SAVED : BTN_SECONDARY}
-              >
-                {pathSaved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
-                <span>{pathSaved ? (isAmharic ? 'ተቀምጧል' : 'Saved') : isAmharic ? 'አስቀምጥ' : 'Save'}</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleSave(activePath.id)}
+                    aria-pressed={pathSaved}
+                    className={pathSaved ? BTN_SAVED : BTN_SECONDARY}
+                  >
+                    {pathSaved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
+                    <span>{pathSaved ? (isAmharic ? 'ተቀምጧል' : 'Saved') : isAmharic ? 'አስቀምጥ' : 'Save'}</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -661,45 +708,57 @@ export const PathsView: React.FC<PathsViewProps> = ({
                 <span className="material-symbols-outlined text-[20px]">share</span>
               </button>
 
-              {canManageActivePath && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void openEditPath(activePath)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-theme bg-theme-surface text-theme-main transition-colors hover:bg-theme-subtle"
-                    aria-label={isAmharic ? 'የንባብ መንገዱን አርትዕ' : 'Edit reading path'}
-                    title={isAmharic ? 'የንባብ መንገዱን አርትዕ' : 'Edit reading path'}
-                  >
-                    <Pencil size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`Delete “${activePath.title}”?`)) {
-                        deletePathMutation.mutate(activePath.id, {
-                          onSuccess: () => onNavigate('paths'),
-                        });
-                      }
-                    }}
-                    disabled={deletePathMutation.isPending}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-500/40 bg-theme-surface text-red-700 transition-colors hover:bg-red-500/10 disabled:opacity-50"
-                    aria-label={isAmharic ? 'የንባብ መንገዱን ሰርዝ' : 'Delete reading path'}
-                    title={isAmharic ? 'የንባብ መንገዱን ሰርዝ' : 'Delete reading path'}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </>
+              {canDeleteActivePath && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteClick(activePath)}
+                  disabled={deletePathMutation.isPending}
+                  className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-red-500/40 bg-theme-surface text-red-700 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+                  aria-label={isAmharic ? 'የንባብ መንገዱን ሰርዝ' : 'Delete reading path'}
+                  title={isAmharic ? 'የንባብ መንገዱን ሰርዝ' : 'Delete reading path'}
+                >
+                  <Trash2 size={16} />
+                </button>
               )}
             </div>
           </div>
 
-          {/* Path header & computed metrics */}
+          {activePath.status === 'rejected' && (
+            <div className="flex flex-col gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="font-sans text-xs font-semibold uppercase tracking-wider text-red-700 dark:text-red-300">
+                  {isAmharic ? 'በአስተዳዳሪ ተቀባይነት አላገኘም' : 'Rejected by administrator'}
+                </p>
+                <p className="font-sans text-sm text-theme-main">
+                  <strong>{isAmharic ? 'የአስተዳዳሪ ማስታወሻ፦ ' : 'Admin note: '}</strong>
+                  {activePath.rejection_note ||
+                    (isAmharic ? 'ማስታወሻ አልተሰጠም።' : 'No note was provided.')}
+                </p>
+              </div>
+              {canResubmitRejectedPath && (
+                <button
+                  type="button"
+                  onClick={() => void openEditPath(activePath)}
+                  className={`${BTN_PRIMARY} shrink-0`}
+                >
+                  <Pencil size={15} />
+                  <span>{isAmharic ? 'አርትዕ እና እንደገና ላክ' : 'Edit & resubmit'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <header className="flex flex-col gap-4 rounded-2xl border border-theme bg-theme-surface p-6 shadow-xs sm:p-7 lg:p-8">
             <div className="flex flex-wrap items-center gap-2">
               {activePath.topic && <span className={BADGE}>{activePath.topic}</span>}
               <span className="rounded-md border border-theme px-2.5 py-0.5 font-sans text-xs font-semibold text-theme-muted">
                 {difficultyLabel(activePath.difficulty, isAmharic)}
               </span>
+              {activePath.status !== 'approved' && (
+                <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-sans text-xs font-semibold capitalize text-amber-700 dark:text-amber-300">
+                  {activePath.status}
+                </span>
+              )}
             </div>
 
             <div>
@@ -713,7 +772,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
               )}
             </div>
 
-            {/* Derived itinerary metrics */}
             {stations.length > 0 && (
               <div className="mt-1 grid grid-cols-2 gap-3 border-t border-theme pt-4 sm:grid-cols-4">
                 <div>
@@ -758,7 +816,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
             )}
           </header>
 
-          {/* Interactive SVG Trail Map */}
           <section className="flex flex-col gap-3" aria-labelledby="itinerary-heading">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -801,7 +858,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
                   <TrailMap stations={stations} isAmharic={isAmharic} onOpenBook={onSelectBook} />
                 </div>
 
-                {/* Ordered Station Cards */}
                 <div className="mt-2 flex flex-col gap-3">
                   <h3 className="font-serif text-xl font-semibold text-theme-main">
                     {isAmharic ? 'የጣቢያዎች ዝርዝር' : 'Curated reading order'}
@@ -915,9 +971,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
     );
   }
 
-  // =========================================================================
-  // LIST VIEW
-  // =========================================================================
   const heroStations = buildStations(heroPathBooks);
   const heroFinishedCount = heroStations.filter((s) => s.status === 'finished').length;
   const heroReadingIdx = heroStations.findIndex((s) => s.status === 'reading');
@@ -930,7 +983,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
   return (
     <div className="flex min-h-screen flex-col bg-theme-app pt-16 pb-28 text-theme-body transition-colors duration-200 md:pb-16">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-4 pb-12 sm:px-6 sm:pt-6 lg:max-w-5xl lg:px-8">
-        {/* Clean Page Header */}
         <header className="border-b border-theme pb-4">
           <p className="font-sans text-xs font-semibold uppercase tracking-widest text-theme-accent">
             {isAmharic ? 'የተመራ ጥናት' : 'Guided Study'}
@@ -945,7 +997,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
           </p>
         </header>
 
-        {/* Active Trail Hero Card — Compact vertical footprint */}
         {effectiveEnrolledPath && (
           <section aria-label={isAmharic ? 'በአሁኑ ጊዜ የተመዘገቡበት' : 'Active trail'}>
             <div
@@ -960,7 +1011,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
               }}
               className="group cursor-pointer rounded-2xl border border-theme bg-theme-surface p-4 shadow-xs transition-colors hover:border-theme-accent/60 sm:px-6 sm:py-4"
             >
-              {/* Top metadata row — clean 3-tier hierarchy, zero crowding */}
               <div>
                 <div className="flex items-center justify-between gap-4">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-theme bg-theme-accent-light px-2.5 py-0.5 font-sans text-[11px] font-semibold text-theme-accent">
@@ -991,7 +1041,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
                 </p>
               </div>
 
-              {/* Compact Interactive TrailMap */}
               <div
                 className="mt-2"
                 onClick={(e) => e.stopPropagation()}
@@ -1010,7 +1059,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
                 )}
               </div>
 
-              {/* Bottom progress bar */}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-theme pt-3">
                 <div className="flex min-w-[200px] flex-1 items-center gap-3">
                   <span className="whitespace-nowrap font-sans text-xs font-semibold text-theme-main">
@@ -1040,7 +1088,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
           </section>
         )}
 
-        {/* Discover Trails Section */}
         <section className="flex flex-col gap-4 pt-1" aria-labelledby="all-plans-heading">
           <div>
             <h2 id="all-plans-heading" className="font-serif text-2xl font-semibold text-theme-main">
@@ -1053,7 +1100,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </p>
           </div>
 
-          {/* Independent Bordered Controls + Custom Popover Dropdowns */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <label className="relative flex min-h-11 flex-1 items-center rounded-xl border border-theme bg-theme-surface transition-colors focus-within:border-theme-accent">
               <Search size={16} className="pointer-events-none ml-3.5 shrink-0 text-theme-muted" />
@@ -1071,11 +1117,11 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </label>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <FilterPopoverSelect<'newest' | 'title'>
-                prefix={isAmharic ? 'ቅደም ተከተል' : 'Sort'}
-                value={sortBy}
-                options={sortOptions}
-                onChange={(val) => setSortBy(val)}
+              <FilterPopoverSelect<'all' | Difficulty>
+                prefix={isAmharic ? 'ደረጃ' : 'Level'}
+                value={selectedDifficulty}
+                options={levelOptions}
+                onChange={(val) => setSelectedDifficulty(val)}
                 align="right"
               />
 
@@ -1089,7 +1135,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </div>
           </div>
 
-          {/* Soft Ghost Topic Tabs + Result Count & Reset */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {(['All', 'Patristic', 'Monastic', 'Historical'] as const).map((filter) => {
@@ -1143,7 +1188,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </div>
           </div>
 
-          {/* Grid of Trail Cards */}
           {isPathsPending ? (
             <p className="py-8 text-center font-sans text-sm text-theme-muted">Loading reading paths...</p>
           ) : (
@@ -1230,7 +1274,12 @@ export const PathsView: React.FC<PathsViewProps> = ({
               ) : (
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                   {myPaths.map((path) => {
-                    const statusStyle = path.status === 'approved' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700' : path.status === 'rejected' ? 'border-red-500/40 bg-red-500/10 text-red-700' : 'border-amber-500/40 bg-amber-500/10 text-amber-700';
+                    const statusStyle =
+                      path.status === 'approved'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
+                        : path.status === 'rejected'
+                        ? 'border-red-500/40 bg-red-500/10 text-red-700'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-700';
                     return (
                       <article
                         key={path.id}
@@ -1247,20 +1296,28 @@ export const PathsView: React.FC<PathsViewProps> = ({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <h3 className="font-serif text-lg font-semibold text-theme-main">{path.title}</h3>
-                          <span className={`rounded-md border px-2.5 py-1 font-sans text-xs font-semibold capitalize ${statusStyle}`}>{path.status}</span>
+                          <span className={`rounded-md border px-2.5 py-1 font-sans text-xs font-semibold capitalize ${statusStyle}`}>
+                            {path.status}
+                          </span>
                         </div>
                         {path.status === 'rejected' && (
                           <div className="mt-3 rounded-xl border border-red-500/25 bg-red-500/5 p-3 font-sans text-sm text-theme-body">
-                            <strong className="text-theme-main">{isAmharic ? 'የአስተዳዳሪ ማስታወሻ፦ ' : 'Admin note: '}</strong>
-                            {path.rejection_note || (isAmharic ? 'ማስታወሻ አልተሰጠም።' : 'No note was provided.')}
+                            <strong className="text-theme-main">
+                              {isAmharic ? 'የአስተዳዳሪ ማስታወሻ፦ ' : 'Admin note: '}
+                            </strong>
+                            {path.rejection_note ||
+                              (isAmharic ? 'ማስታወሻ አልተሰጠም።' : 'No note was provided.')}
                           </div>
                         )}
-                        {path.status === 'approved' && <p className="mt-3 font-sans text-sm text-theme-muted">{isAmharic ? 'ተቀባይነት አግኝቷል እና ታትሟል።' : 'Accepted and published for the community.'}</p>}
+                        {path.status === 'approved' && (
+                          <p className="mt-3 font-sans text-sm text-theme-muted">
+                            {isAmharic ? 'ተቀባይነት አግኝቷል እና ታትሟል።' : 'Accepted and published for the community.'}
+                          </p>
+                        )}
                         <p className="mt-4 inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-theme-accent">
                           <span>{isAmharic ? 'ዝርዝር ለማየት ካርዱን ይክፈቱ' : 'Open card to view details'}</span>
                           <ArrowRight size={14} />
                         </p>
-                        {path.status === 'approved' && <p className="mt-3 font-sans text-xs text-theme-muted">{isAmharic ? 'የታተሙ መንገዶች በአስተዳዳሪ ይተዳደራሉ።' : 'Published paths are managed by an administrator.'}</p>}
                       </article>
                     );
                   })}
@@ -1269,7 +1326,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
             </section>
           )}
 
-          {/* Secondary Contributor Callout */}
           {canCreatePaths && userId && (
             <div className="mt-4 flex flex-col items-start justify-between gap-4 rounded-2xl border border-theme bg-theme-surface p-5 sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">
@@ -1287,14 +1343,22 @@ export const PathsView: React.FC<PathsViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button type="button" onClick={() => { setEditingPath(null); setNewPath({ title: '', description: '', topic: '', difficulty: 'beginner' }); setSelectedStops([]); setIsCreateModalOpen(true); }} className={`${BTN_SECONDARY} shrink-0`}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPath(null);
+                  setNewPath({ title: '', description: '', topic: '', difficulty: 'beginner' });
+                  setSelectedStops([]);
+                  setIsCreateModalOpen(true);
+                }}
+                className={`${BTN_SECONDARY} shrink-0`}
+              >
                 <Plus size={16} />
                 <span>{isAmharic ? 'መንገድ ፍጠር' : 'Create path'}</span>
               </button>
             </div>
           )}
 
-          {/* Footnote */}
           <footer className="pt-2 text-center">
             <p className="font-serif text-[15px] italic text-theme-muted">
               {isAmharic
@@ -1305,39 +1369,89 @@ export const PathsView: React.FC<PathsViewProps> = ({
         </section>
       </div>
 
-      {/* =====================================================================
-          TWO-COLUMN CREATE PATH MODAL (With Live Preview + Stop Notes)
-      ===================================================================== */}
+      {pathToDelete && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-path-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-theme bg-theme-surface p-6 shadow-2xl">
+            <h2 id="delete-path-title" className="font-serif text-2xl font-semibold text-theme-main">
+              {isAmharic ? 'የንባብ መንገዱን ልሰርዝ?' : 'Delete reading path?'}
+            </h2>
+            <p className="mt-2 font-sans text-sm text-theme-muted">
+              {isAmharic
+                ? `“${pathToDelete.title}” በቋሚነት ይሰረዛል። ይህን መልሰው ማምጣት አይችሉም።`
+                : `“${pathToDelete.title}” will be permanently removed. This action cannot be undone.`}
+            </p>
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletePathMutation.isPending}
+                onClick={() => setPathToDelete(null)}
+                className={BTN_SECONDARY}
+              >
+                {isAmharic ? 'ተወው' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deletePathMutation.isPending}
+                onClick={handleConfirmDelete}
+                className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 font-sans text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+              >
+                <Trash2 size={15} />
+                <span>
+                  {deletePathMutation.isPending
+                    ? isAmharic
+                      ? 'በመሰረዝ ላይ…'
+                      : 'Deleting…'
+                    : isAmharic
+                    ? 'ሰርዝ'
+                    : 'Delete'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isCreateModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-path-title"
         >
           <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (editingPath) updatePathMutation.mutate();
-              else createPathMutation.mutate();
-            }}
+            onSubmit={handlePathFormSubmit}
             className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-theme bg-theme-surface shadow-2xl"
           >
-            {/* Modal Header */}
             <div className="flex items-start justify-between border-b border-theme px-6 py-4">
               <div>
                 <h2 id="create-path-title" className="font-serif text-2xl font-semibold text-theme-main">
-                  {editingPath ? (isAmharic ? 'የንባብ መንገዱን አርትዕ' : 'Edit reading path') : (isAmharic ? 'የንባብ መንገድ ፍጠር' : 'Create a reading path')}
+                  {editingPath
+                    ? isAmharic
+                      ? 'የንባብ መንገዱን አርትዕ'
+                      : 'Edit reading path'
+                    : isAmharic
+                    ? 'የንባብ መንገድ ፍጠር'
+                    : 'Create a reading path'}
                 </h2>
                 <p className="mt-0.5 font-serif text-sm italic text-theme-muted">
                   {isAmharic
                     ? 'አንባቢዎች የሚከተሉትን መጻሕፍት በቅደም ተከተል ይምረጡ።'
-                    : editingPath ? 'Update the path, then submit it again for admin review.' : 'Choose books in the order readers should walk them. New paths are reviewed before they appear.'}
+                    : editingPath
+                    ? 'Update the path, then submit it again for admin review.'
+                    : 'Choose books in the order readers should walk them. New paths are reviewed before they appear.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => { setIsCreateModalOpen(false); setEditingPath(null); }}
+                onClick={() => {
+                  setIsCreateModalOpen(false);
+                  setEditingPath(null);
+                }}
                 aria-label="Close"
                 className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-theme text-theme-muted hover:text-theme-main"
               >
@@ -1345,9 +1459,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
               </button>
             </div>
 
-            {/* Split Two-Column Body */}
             <div className="grid flex-1 overflow-y-auto md:grid-cols-[1.15fr_0.85fr]">
-              {/* Left Column: Metadata & Book Picker */}
               <div className="space-y-4 border-b border-theme p-6 md:border-r md:border-b-0">
                 <label className="block font-sans text-xs font-semibold text-theme-main">
                   {isAmharic ? 'ርዕስ *' : 'Title *'}
@@ -1428,7 +1540,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Book Search & Picker */}
                 <div className="pt-1">
                   <label htmlFor="path-book-search" className="block font-sans text-xs font-semibold text-theme-main">
                     {isAmharic ? 'መጻሕፍትን ጨምር' : 'Add books'}
@@ -1595,7 +1706,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
                 </div>
               </div>
 
-              {/* Right Column: Live Preview & Ordered Itinerary */}
               <div className="flex flex-col bg-theme-app/60 p-6">
                 <span className="font-sans text-xs font-semibold uppercase tracking-wider text-theme-muted">
                   {isAmharic ? 'ቀጥታ እይታ' : 'Live preview'}
@@ -1713,7 +1823,6 @@ export const PathsView: React.FC<PathsViewProps> = ({
               </div>
             </div>
 
-            {/* Modal Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-theme bg-theme-surface px-6 py-3.5">
               <span className="font-sans text-xs text-theme-muted">
                 {isAmharic
@@ -1721,12 +1830,24 @@ export const PathsView: React.FC<PathsViewProps> = ({
                   : 'Paths are reviewed by an admin before becoming public.'}
               </span>
               <div className="flex items-center gap-2.5">
-                <button type="button" onClick={() => { setIsCreateModalOpen(false); setEditingPath(null); }} className={BTN_SECONDARY}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCreateModalOpen(false);
+                    setEditingPath(null);
+                  }}
+                  className={BTN_SECONDARY}
+                >
                   {isAmharic ? 'ተወው' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
-                  disabled={createPathMutation.isPending || updatePathMutation.isPending || isAddingBook || selectedStops.length === 0}
+                  disabled={
+                    createPathMutation.isPending ||
+                    updatePathMutation.isPending ||
+                    isAddingBook ||
+                    (!editingPath && selectedStops.length === 0)
+                  }
                   className={`${BTN_PRIMARY} disabled:opacity-50`}
                 >
                   {createPathMutation.isPending || updatePathMutation.isPending
@@ -1734,8 +1855,12 @@ export const PathsView: React.FC<PathsViewProps> = ({
                       ? 'በመላክ ላይ…'
                       : 'Submitting…'
                     : isAmharic
-                    ? editingPath ? 'እንደገና ላክ' : 'ለግምገማ ላክ'
-                    : editingPath ? 'Resubmit for review' : 'Submit for review'}
+                    ? editingPath
+                      ? 'እንደገና ላክ'
+                      : 'ለግምገማ ላክ'
+                    : editingPath
+                    ? 'Resubmit for review'
+                    : 'Submit for review'}
                 </button>
               </div>
             </div>
