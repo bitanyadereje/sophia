@@ -1,18 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
 
 interface AuthModalProps {
   isOpen: boolean;
+  /** Which tab to show each time the modal opens. Defaults to 'signin'. */
+  defaultMode?: 'signin' | 'signup';
   onClose: () => void;
+  /** Called when the modal needs to be shown on its own (e.g. an expired confirmation link). */
+  onRequestOpen?: () => void;
   onAuthenticated: () => void;
   onShowToast: (msg: string) => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
+  defaultMode = 'signin',
   onClose,
+  onRequestOpen,
   onAuthenticated,
   onShowToast,
 }) => {
@@ -33,9 +39,52 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [resendLoading, setResendLoading] = useState(false);
   const [confirmationError, setConfirmationError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+
+  // Pick the requested tab on open; reset every field when the modal closes.
+  useEffect(() => {
+    if (isOpen) {
+      setAuthMode(defaultMode);
+    } else if (wasOpenRef.current) {
+      setShowPassword(false);
+      setName('');
+      setEmail('');
+      setPassphrase('');
+      setCovenantAccepted(false);
+      setLoading(false);
+      setResetLoading(false);
+      setError(null);
+      setPendingEmail(null);
+      setResendMessage(null);
+      setResendLoading(false);
+      setConfirmationError(null);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, defaultMode]);
+
   useEffect(() => {
     if (confirmationError && isOpen) setAuthMode('signin');
   }, [confirmationError, isOpen]);
+
+  // Close on Escape while open.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  // If the user comes back from the OAuth provider via the back button (bfcache), the page is
+  // restored with its old state, so make sure the buttons are not stuck in a loading state.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setLoading(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -46,6 +95,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         !/expired|invalid|confirmation|email/i.test(errorDescription ?? '')) return;
     setConfirmationError('This confirmation link is invalid or has expired. You can request a new link or sign in.');
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.hash}`);
+    onRequestOpen?.();
   }, []);
 
   const switchMode = (mode: 'signin' | 'signup') => {
@@ -193,22 +243,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setLoading(true);
 
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin,
-      },
-    });
+    try {
+      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
 
-    if (oauthError) {
-      setError(oauthError.message);
+      if (oauthError) {
+        setError(oauthError.message);
+        setLoading(false);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Could not start Google sign-in');
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-      <div className="w-full max-w-md bg-theme-surface rounded-2xl p-6 shadow-2xl border border-theme max-h-[92vh] overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
+        className="w-full max-w-md bg-theme-surface rounded-2xl p-6 shadow-2xl border border-theme max-h-[92vh] overflow-y-auto"
+      >
         {/* Header with Logo */}
         <div className="flex items-center justify-between pb-3 border-b border-theme">
           <div className="flex items-center gap-2.5">
@@ -216,7 +281,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <BookOpen className="w-4 h-4 text-theme-accent" />
             </div>
             <div>
-              <h2 className="font-serif text-lg font-semibold text-theme-main">
+              <h2 id="auth-modal-title" className="font-serif text-lg font-semibold text-theme-main">
                 {isAmharic ? 'ሶፊያ' : 'Sophia'}
               </h2>
               <span className="text-[11px] text-theme-muted block -mt-0.5">

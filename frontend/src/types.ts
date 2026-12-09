@@ -216,7 +216,6 @@ export type ScreenId =
   | 'review-detail'
   | 'notes'
   | 'profile'
-  | 'auth'
   | 'bookmarks';
 
 // ---------- Legacy shapes used by existing UI components ----------

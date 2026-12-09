@@ -1,6 +1,12 @@
-import {createClient} from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 
-export const supabase = createClient(
-    import .meta.env.VITE_SUPABASE_URL,
-    import .meta.env.VITE_SUPABASE_ANON_KEY
-);  
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error(
+    'Missing Supabase configuration: set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file (and restart the dev server).'
+  );
+}
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey);

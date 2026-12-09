@@ -47,6 +47,10 @@ type RejectTarget =
 type Props = {
   userId: string | null;
   profile: UserProfile;
+  /** True while the session or the profile (role) is still loading. */
+  isLoading?: boolean;
+  /** Opens the sign-in modal; shows a Sign in button when signed out. */
+  onOpenAuth?: () => void;
   onExit: () => void;
   onShowToast: (message: string) => void;
 };
@@ -98,7 +102,7 @@ const sanitizeExistingNote = (note?: string | null): string => {
   return note.trim() === 'Rejected by administrator' ? '' : note;
 };
 
-export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onShowToast }) => {
+export const AdminDashboard: React.FC<Props> = ({ userId, profile, isLoading = false, onOpenAuth, onExit, onShowToast }) => {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('review');
 
@@ -283,12 +287,25 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, onExit, onSho
   });
 
   // --- EARLY RETURNS MUST COME AFTER ALL HOOKS ---
+  if (isLoading) {
+    return (
+      <AccessState
+        title="Checking access…"
+        text="One moment while we confirm your account."
+        onExit={onExit}
+        hideExit
+      />
+    );
+  }
+
   if (!userId) {
     return (
       <AccessState
         title="Sign in required"
         text="Please sign in with an administrator account to use this workspace."
         onExit={onExit}
+        actionLabel={onOpenAuth ? 'Sign in' : undefined}
+        onAction={onOpenAuth}
       />
     );
   }
@@ -1789,24 +1806,49 @@ const PathStopsBreakdown = ({
 const AccessState = ({
   title,
   text,
-  onExit
+  onExit,
+  actionLabel,
+  onAction,
+  hideExit = false
 }: {
   title: string;
   text: string;
   onExit: () => void;
+  actionLabel?: string;
+  onAction?: () => void;
+  hideExit?: boolean;
 }) => (
   <main className="mx-auto flex min-h-[60vh] max-w-lg flex-1 items-center px-4">
     <div className="w-full rounded-2xl border border-theme bg-theme-surface p-8 text-center">
       <ShieldAlert className="mx-auto mb-4 text-theme-accent" size={32} />
       <h1 className="font-display text-2xl text-theme-main">{title}</h1>
       <p className="mt-2 text-sm text-theme-muted">{text}</p>
-      <button
-        type="button"
-        onClick={onExit}
-        className="mt-6 inline-flex items-center justify-center rounded-xl bg-[#e8b730] px-4 py-2.5 text-sm font-semibold text-[#0d0e11]"
-      >
-        Go to home
-      </button>
+      {(actionLabel && onAction) || !hideExit ? (
+        <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2">
+          {actionLabel && onAction && (
+            <button
+              type="button"
+              onClick={onAction}
+              className="inline-flex items-center justify-center rounded-xl bg-[#e8b730] px-4 py-2.5 text-sm font-semibold text-[#0d0e11]"
+            >
+              {actionLabel}
+            </button>
+          )}
+          {!hideExit && (
+            <button
+              type="button"
+              onClick={onExit}
+              className={
+                actionLabel && onAction
+                  ? 'inline-flex items-center justify-center rounded-xl border border-theme px-4 py-2.5 text-sm font-semibold text-theme-main'
+                  : 'inline-flex items-center justify-center rounded-xl bg-[#e8b730] px-4 py-2.5 text-sm font-semibold text-[#0d0e11]'
+              }
+            >
+              Go to home
+            </button>
+          )}
+        </div>
+      ) : null}
     </div>
   </main>
 );

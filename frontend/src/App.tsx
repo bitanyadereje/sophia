@@ -7,6 +7,8 @@ import { BottomNav } from './components/BottomNav';
 import { HomeFeedView } from './components/HomeFeedView';
 import { LandingView } from './components/LandingView';
 import { AuthModal } from './components/AuthModal';
+import { SetNewPasswordModal } from '../src/components/SetNewPasswordModal';
+import { SignInPrompt } from '../src/components/SignInPrompt';
 import { SearchModal } from './components/SearchModal';
 import { BookDetailView, BookDiscussionsDirectory, findOrCreateBook, loadBooks } from './features/books';
 import { ColloquiumView, DiscussionsView } from './features/discussions';
@@ -17,6 +19,7 @@ import { SavedView } from './features/saved';
 import { NotesView } from './features/notes/components/NotesView';
 import { loadNotes } from './features/notes/notes.service';
 import { supabase } from './lib/supabase';
+import { clearUserScopedCache } from '../src/lib/authCache';
 import { AdminDashboard } from './features/admin';
 import { loadUserLibrary } from './features/library/library.service';
 import { loadActiveUserPath } from './features/reading-paths/path.service';
@@ -100,6 +103,13 @@ export const App: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [authDefaultMode, setAuthDefaultMode] = useState<'signin' | 'signup'>('signin');
+  const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
+
+  const openAuth = (mode: 'signin' | 'signup' = 'signin') => {
+    setAuthDefaultMode(mode);
+    setIsAuthOpen(true);
+  };
 
   // --- TARGETS (not part of the URL) ---
   const [targetReviewId, setTargetReviewId] = useState<string | null>(null);
@@ -110,7 +120,7 @@ export const App: React.FC = () => {
     queryFn: loadBooks,
   });
 
-  const { data: loadedProfile } = useQuery({
+  const { data: loadedProfile, isPending: isProfilePending } = useQuery({
     queryKey: ['profile', authUserId],
     queryFn: () => loadProfile(authUserId!),
     enabled: Boolean(authUserId),
@@ -157,6 +167,11 @@ export const App: React.FC = () => {
   const isAdmin = user.role === 'admin';
   const canCreateReadingPaths = Boolean(authUserId);
   const isGuestLanding = !isAdminRoute && !isAuthLoading && !authUserId && currentScreen === 'home';
+  // Admin gate must wait for both the session and the profile (role) before deciding.
+  const isAdminAccessLoading = isAuthLoading || (Boolean(authUserId) && isProfilePending);
+  // Screens that only make sense for a signed-in user.
+  const requiresAuth = ['library', 'notes', 'bookmarks', 'profile'].includes(currentScreen);
+  const showAuthGate = !isAdminRoute && requiresAuth && !isAuthLoading && !authUserId;
 
   const selectedBook = books.find((b) => b.id === selectedBookId);
 
@@ -174,12 +189,15 @@ export const App: React.FC = () => {
       setIsAuthLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       const userId = session?.user?.id ?? null;
       setAuthUserId(userId);
       setIsAuthLoading(false);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryOpen(true);
+      }
       if (!userId) {
-        queryClient.removeQueries({ queryKey: ['profile'] });
+        clearUserScopedCache(queryClient);
       }
     });
 
@@ -313,7 +331,7 @@ export const App: React.FC = () => {
     const { error } = await supabase.auth.signOut();
     if (error) return showToast('Could not sign out');
     setAuthUserId(null);
-    queryClient.removeQueries({ queryKey: ['profile'] });
+    clearUserScopedCache(queryClient);
     navigate('/', { replace: true });
     showToast('Signed out');
   };
@@ -425,7 +443,7 @@ export const App: React.FC = () => {
           onNavigate={handleNavigate}
           user={user}
           onOpenSearch={() => setIsSearchOpen(true)}
-          onOpenAuth={() => setIsAuthOpen(true)}
+          onOpenAuth={() => openAuth()}
           onSignOut={handleSignOut}
           theme={theme}
           onSetTheme={handleSetTheme}
@@ -435,14 +453,21 @@ export const App: React.FC = () => {
       <main className={`flex-1 flex flex-col ${currentScreen === 'home' ? '' : 'page-typography'}`}>
 
         {isAdminRoute ? (
-          <AdminDashboard userId={authUserId} profile={user} onExit={leaveAdmin} onShowToast={showToast} />
+          <AdminDashboard
+            userId={authUserId}
+            profile={user}
+            isLoading={isAdminAccessLoading}
+            onOpenAuth={() => openAuth('signin')}
+            onExit={leaveAdmin}
+            onShowToast={showToast}
+          />
         ) : <>
         {currentScreen === 'home' && !isAuthLoading && (
           isGuestLanding ? (
             <LandingView
               books={books}
               onNavigate={handleNavigate}
-              onOpenAuth={() => setIsAuthOpen(true)}
+              onOpenAuth={openAuth}
               onNavigateToDiscussion={handleNavigateToDiscussion}
               onNavigateToReview={handleNavigateToReview}
               onSelectBook={handleSelectBook}
@@ -464,7 +489,11 @@ export const App: React.FC = () => {
           )
         )}
 
-        {currentScreen === 'library' && (
+        {showAuthGate && (
+          <SignInPrompt onSignIn={() => openAuth('signin')} onSignUp={() => openAuth('signup')} />
+        )}
+
+        {currentScreen === 'library' && !!authUserId && (
           <SavedView
             books={books} initialTab="library" userId={authUserId}
             onSelectBook={handleSelectBook}
@@ -607,11 +636,11 @@ export const App: React.FC = () => {
           />
         )}
 
-        {currentScreen === 'notes' && (
+        {currentScreen === 'notes' && !!authUserId && (
           <NotesView userId={authUserId} books={books} onShowToast={showToast} />
         )}
 
-        {currentScreen === 'bookmarks' && (
+        {currentScreen === 'bookmarks' && !!authUserId && (
           <SavedView
             books={books} initialTab="bookmarks" userId={authUserId}
             onSelectBook={handleSelectBook}
@@ -623,13 +652,12 @@ export const App: React.FC = () => {
           />
         )}
 
-        {currentScreen === 'profile' && (
+        {currentScreen === 'profile' && !!authUserId && (
           <ProfileView
             user={user}
             onUpdateUser={handleUpdateUser}
             onAvatarUpload={handleAvatarUpload}
             onNavigate={handleNavigate}
-            onOpenAuth={() => setIsAuthOpen(true)}
             onSignOut={handleSignOut}
             onShowToast={showToast}
             theme={theme}
@@ -656,14 +684,20 @@ export const App: React.FC = () => {
         />
       )}
 
-      {!isAdminRoute && (
-        <AuthModal
-          isOpen={isAuthOpen}
-          onClose={() => setIsAuthOpen(false)}
-          onAuthenticated={handleAuthenticated}
-          onShowToast={showToast}
-        />
-      )}
+      <AuthModal
+        isOpen={isAuthOpen}
+        defaultMode={authDefaultMode}
+        onClose={() => setIsAuthOpen(false)}
+        onRequestOpen={() => openAuth('signin')}
+        onAuthenticated={handleAuthenticated}
+        onShowToast={showToast}
+      />
+
+      <SetNewPasswordModal
+        isOpen={isRecoveryOpen}
+        onClose={() => setIsRecoveryOpen(false)}
+        onShowToast={showToast}
+      />
     </div>
   );
 };

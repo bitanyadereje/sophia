@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserProfile, ScreenId, ThemeMode } from '../../../types';
 import { THEMES_LIST } from '../../../data/themes';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
@@ -12,7 +12,7 @@ interface ProfileViewProps {
   onUpdateUser: (updated: Partial<UserProfile>) => void;
   onAvatarUpload?: (file: File) => void;
   onNavigate: (screen: ScreenId) => void;
-  onOpenAuth: () => void;
+  onOpenAuth?: () => void;
   onSignOut?: () => void;
   onShowToast: (msg: string) => void;
   theme: ThemeMode;
@@ -40,6 +40,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSetTheme,
 }) => {
   const { language, setLanguage, t, isAmharic } = useLanguage();
+  const queryClient = useQueryClient();
   const { data: userLibrary = [], isPending: isLibraryPending } = useQuery({
     queryKey: ['library', user.id],
     queryFn: () => loadUserLibrary(user.id),
@@ -59,6 +60,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newEmail, setNewEmail] = useState('');
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
 
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [passwordJustSet, setPasswordJustSet] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
@@ -111,8 +114,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       const publishedReviewsCount = reviews.filter((r: any) => r.status === 'published' || !r.status).length;
 
+      const authUser = authRes.data?.user;
+      const providers = Array.from(
+        new Set<string>([
+          ...(authUser?.identities?.map((identity) => identity.provider) ?? []),
+          ...(((authUser?.app_metadata as { providers?: string[] } | undefined)?.providers) ?? []),
+        ])
+      );
+
       return {
-        email: authRes.data?.user?.email ?? '',
+        email: authUser?.email ?? '',
+        providers,
         reviewsPublished: publishedReviewsCount,
         discussionsCount: discussions.length,
         pathsCurated: paths.length,
@@ -121,6 +133,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         discussions,
         paths,
       };
+    },
+  });
+
+  // Account email + sign-in methods. Kept separate from the (heavy) contributions query so this
+  // information still shows up even if that query is slow or fails.
+  const { data: authInfo } = useQuery({
+    queryKey: ['auth-identities', user.id],
+    enabled: Boolean(user.id),
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.auth.getUser();
+      if (error) throw error;
+      const authUser = data.user;
+      const providers = Array.from(
+        new Set<string>([
+          ...(authUser?.identities?.map((identity) => identity.provider) ?? []),
+          ...(((authUser?.app_metadata as { providers?: string[] } | undefined)?.providers) ?? []),
+        ])
+      );
+      return { email: authUser?.email ?? '', providers };
     },
   });
 
@@ -228,14 +260,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  // Sign-in methods tied to this account (from Supabase identities).
+  const accountEmail = authInfo?.email || contributionData?.email || '';
+  const authProviders: string[] = authInfo?.providers ?? contributionData?.providers ?? [];
+  const isAuthInfoLoading = !authInfo && !contributionData;
+  const hasPassword = authProviders.includes('email') || passwordJustSet;
+  const oauthProviders = authProviders.filter((provider) => provider !== 'email');
+  const providerLabel = (provider: string) =>
+    provider === 'email' ? (isAmharic ? 'ኢሜይል እና የይለፍ ቃል' : 'Email & password')
+      : provider.charAt(0).toUpperCase() + provider.slice(1);
+
   const handleUpdateEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail.trim()) return;
     setIsUpdatingEmail(true);
     try {
-      const { error } = await supabase.auth.updateUser({ email: newEmail.trim() });
+      const { error } = await supabase.auth.updateUser(
+        { email: newEmail.trim() },
+        { emailRedirectTo: window.location.origin }
+      );
       if (error) throw error;
-      onShowToast(isAmharic ? 'የማረጋገጫ ኢሜይል ተልኳል' : 'Confirmation sent to your new email address');
+      onShowToast(
+        isAmharic
+          ? 'የማረጋገጫ ሊንኮች ወደ አሁኑ እና አዲሱ ኢሜይልዎ ተልከዋል። ለውጡን ለማጠናቀቅ ሁለቱንም ይክፈቱ።'
+          : 'We sent confirmation links to your current and new email addresses. Open both to finish the change.'
+      );
       setNewEmail('');
       setActiveSecurityDrawer(null);
     } catch (err: any) {
@@ -247,6 +296,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasPassword && !currentPassword) {
+      onShowToast(isAmharic ? 'አሁን ያለውን የይለፍ ቃል ያስገቡ' : 'Enter your current password');
+      return;
+    }
     if (newPassword.length < 8) {
       onShowToast(isAmharic ? 'የይለፍ ቃል ቢያንስ 8 ፊደላት መሆን አለበት' : 'Password must be at least 8 characters');
       return;
@@ -257,12 +310,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
     setIsUpdatingPassword(true);
     try {
+      // Re-verify the current password before allowing a change (accounts that already have one).
+      if (hasPassword) {
+        if (!accountEmail) {
+          onShowToast(isAmharic ? 'መለያዎ እየተጫነ ነው፣ እባክዎ እንደገና ይሞክሩ' : 'Your account is still loading. Try again in a moment.');
+          return;
+        }
+        const { error: verifyError } = await supabase.auth.signInWithPassword({
+          email: accountEmail,
+          password: currentPassword,
+        });
+        if (verifyError) {
+          onShowToast(isAmharic ? 'አሁን ያለው የይለፍ ቃል ትክክል አይደለም' : 'Current password is incorrect');
+          return;
+        }
+      }
+
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw error;
-      onShowToast(isAmharic ? 'የይለፍ ቃል ተቀይሯል' : 'Password updated');
+      onShowToast(
+        hasPassword
+          ? (isAmharic ? 'የይለፍ ቃል ተቀይሯል' : 'Password updated')
+          : (isAmharic ? 'የይለፍ ቃል ተቀምጧል' : 'Password set. You can now also sign in with email and password.')
+      );
+      setPasswordJustSet(true);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setActiveSecurityDrawer(null);
+      void queryClient.invalidateQueries({ queryKey: ['auth-identities', user.id] });
     } catch (err: any) {
       onShowToast(err?.message || 'Could not update password');
     } finally {
@@ -703,7 +779,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {isAmharic ? 'የኢሜይል አድራሻ' : 'Email Address'}
                     </span>
                     <span className="text-[11px] text-theme-subtle truncate block">
-                      {contributionData?.email || (isAmharic ? 'በመጫን ላይ...' : 'Loading account email...')}
+                      {accountEmail || (isAmharic ? 'በመጫን ላይ...' : 'Loading account email...')}
                     </span>
                   </div>
                 </div>
@@ -715,7 +791,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
 
               {activeSecurityDrawer === 'email' && (
-                <form onSubmit={handleUpdateEmail} className="pb-4 pt-1 pl-8 pr-2 flex flex-col sm:flex-row gap-2">
+                <form onSubmit={handleUpdateEmail} className="pb-4 pt-1 pl-8 pr-2 space-y-2">
+                  <p className="text-[11px] text-theme-subtle">
+                    {isAmharic
+                      ? 'የማረጋገጫ ሊንኮች ወደ አሁኑ እና አዲሱ ኢሜይልዎ ይላካሉ። ለውጡ እንዲጠናቀቅ ሁለቱንም መክፈት ያስፈልጋል።'
+                      : 'We will send a confirmation link to both your current and your new email address. Open both to finish the change.'}
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="email"
                     required
@@ -740,6 +822,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {isUpdatingEmail ? 'Sending...' : (isAmharic ? 'ኢሜይል ቀይር' : 'Update Email')}
                     </button>
                   </div>
+                  </div>
                 </form>
               )}
             </div>
@@ -758,7 +841,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {isAmharic ? 'የይለፍ ቃል' : 'Password'}
                     </span>
                     <span className="text-[11px] text-theme-subtle">
-                      {isAmharic ? 'የመግቢያ የይለፍ ቃልዎን ይቀይሩ' : 'Update your sign-in password'}
+                      {hasPassword
+                        ? (isAmharic ? 'የመግቢያ የይለፍ ቃልዎን ይቀይሩ' : 'Update your sign-in password')
+                        : (isAmharic ? 'ለመለያዎ የይለፍ ቃል ያዘጋጁ' : 'Set a password so you can also sign in with email')}
                     </span>
                   </div>
                 </div>
@@ -771,6 +856,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               {activeSecurityDrawer === 'password' && (
                 <form onSubmit={handleUpdatePassword} className="pb-4 pt-1 pl-8 pr-2 space-y-2.5">
+                  <p className="text-[11px] text-theme-subtle">
+                    {isAuthInfoLoading
+                      ? (isAmharic ? 'በመጫን ላይ...' : 'Checking your sign-in methods...')
+                      : hasPassword
+                        ? (isAmharic ? 'ለደህንነት ሲባል አሁን ያለውን የይለፍ ቃል ያስገቡ።' : 'For your security, enter your current password first.')
+                        : (isAmharic
+                            ? 'መለያዎ በ Google ነው የሚገቡት። የይለፍ ቃል ካዘጋጁ በኢሜይልም መግባት ይችላሉ።'
+                            : 'Your account signs in with Google. Set a password to also sign in with your email.')}
+                  </p>
+                  {hasPassword && (
+                    <input
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder={isAmharic ? 'አሁን ያለው የይለፍ ቃል' : 'Current password'}
+                      className="w-full bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-xs text-theme-main focus:outline-none focus:border-theme-accent"
+                    />
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="password"
@@ -796,6 +901,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="button"
                       onClick={() => {
                         setActiveSecurityDrawer(null);
+                        setCurrentPassword('');
                         setNewPassword('');
                         setConfirmPassword('');
                       }}
@@ -805,15 +911,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={isUpdatingPassword || !newPassword}
+                      disabled={isUpdatingPassword || isAuthInfoLoading || !newPassword || (hasPassword && !currentPassword)}
                       className="px-3.5 py-2 rounded-lg bg-theme-main text-theme-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
-                      {isUpdatingPassword ? 'Saving...' : (isAmharic ? 'የይለፍ ቃል አስቀምጥ' : 'Save Password')}
+                      {isUpdatingPassword ? 'Saving...' : (isAmharic ? 'የይለፍ ቃል አስቀምጥ' : (hasPassword ? 'Save Password' : 'Set Password'))}
                     </button>
                   </div>
                 </form>
               )}
             </div>
+
+            {/* Connected Sign-in Methods Row (read-only) */}
+            {(
+              <div className="py-3.5 flex items-center gap-3">
+                <span className="material-symbols-outlined text-theme-subtle text-[20px]">link</span>
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold text-theme-main block">
+                    {isAmharic ? 'የተገናኙ የመግቢያ መንገዶች' : 'Connected sign-in methods'}
+                  </span>
+                  <span className="text-[11px] text-theme-subtle block">
+                    {isAuthInfoLoading
+                      ? (isAmharic ? 'በመጫን ላይ...' : 'Loading...')
+                      : [...(hasPassword ? ['email'] : []), ...oauthProviders].map(providerLabel).join(' · ')
+                        || (isAmharic ? 'ምንም የለም' : 'None')}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Export Marginalia Row */}
             <button
