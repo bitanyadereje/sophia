@@ -77,7 +77,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
   return (
     <div className="min-h-screen bg-theme-app text-theme-body flex flex-col font-sans antialiased">
-      {/* TOP LANDING HEADER */}
       <header className="sticky top-0 z-40 bg-theme-app/95 backdrop-blur-xs border-b border-theme-subtle">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
           <button
@@ -133,7 +132,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
         </div>
       </header>
 
-      {/* HERO + 3 FEATURE CARDS */}
       <section className="max-w-6xl mx-auto w-full px-5 sm:px-8 pt-14 sm:pt-20 pb-14">
         <div className="max-w-2xl">
           <p className="text-[11px] font-sans font-semibold uppercase tracking-[0.22em] text-theme-gold mb-4">
@@ -164,9 +162,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </div>
         </div>
 
-        {/* THREE PILLAR CARDS */}
         <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-          {/* Card 1: Discuss */}
           <div className="bg-theme-surface border border-theme rounded-2xl p-6 flex flex-col justify-between">
             <div>
               <span className="text-[10px] font-sans font-semibold uppercase tracking-[0.2em] text-theme-subtle block">
@@ -189,7 +185,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </button>
           </div>
 
-          {/* Card 2: Read */}
           <div className="bg-theme-surface border border-theme rounded-2xl p-6 flex flex-col justify-between">
             <div>
               <span className="text-[10px] font-sans font-semibold uppercase tracking-[0.2em] text-theme-subtle block">
@@ -212,7 +207,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </button>
           </div>
 
-          {/* Card 3: Paths */}
           <div className="bg-theme-surface border border-theme rounded-2xl p-6 flex flex-col justify-between">
             <div>
               <span className="text-[10px] font-sans font-semibold uppercase tracking-[0.2em] text-theme-subtle block">
@@ -237,10 +231,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
         </div>
       </section>
 
-      {/* RECENT DISCUSSIONS & RECENT REVIEWS */}
       <section className="border-t border-theme-subtle bg-theme-surface/35 py-14 flex-1">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10">
-          {/* LEFT COLUMN: RECENT DISCUSSIONS */}
           <div>
             <div className="flex items-baseline justify-between gap-2 mb-3">
               <h2 className="font-serif text-xl sm:text-2xl font-medium text-theme-main">
@@ -255,7 +247,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </button>
             </div>
 
-            {/* Filter Pills */}
             <div className="flex items-center gap-2 mb-4">
               {(
                 [
@@ -326,7 +317,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </div>
           </div>
 
-          {/* RIGHT COLUMN: RECENT REVIEWS */}
           <div>
             <div className="flex items-baseline justify-between gap-2 mb-3 lg:mb-[46px]">
               <h2 className="font-serif text-xl sm:text-2xl font-medium text-theme-main">
@@ -367,7 +357,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                       }}
                       className="bg-theme-surface border border-theme hover:border-theme-accent/60 rounded-xl p-4 flex items-center gap-4 transition-colors group cursor-pointer"
                     >
-                      {/* Mini Book Cover Thumbnail */}
                       <BookCover book={book} title="Book" className="h-14 w-10 flex-none" />
 
                       <div className="min-w-0 flex-1">
@@ -412,7 +401,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
         </div>
       </section>
 
-      {/* BOTTOM CONVERSION BANNER */}
       <section className="border-t border-theme-subtle bg-theme-app py-12">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <h2 className="font-serif text-2xl sm:text-3xl font-medium text-theme-main">

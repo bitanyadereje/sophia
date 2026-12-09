@@ -22,7 +22,6 @@ interface ReadingTreatise {
   seminarNew: number;
 }
 
-/** Optional: pass the reader's active path to show the "Your path" stepper. */
 export interface PathSummary {
   id: string;
   title: string;
@@ -62,9 +61,21 @@ interface Post {
   content: string;
   created_at?: string | null;
   book_id?: string | null;
-  user_id?: string;
+  author_id?: string | null;
   reply_count?: number;
 }
+
+const EMPTY_USER: UserProfile = {
+  id: '',
+  name: '',
+  memberSince: '',
+  avatar: '',
+  booksRead: 0,
+  notesCount: 0,
+  dayStreak: 0,
+  goalTarget: 0,
+  topics: [],
+};
 
 const ts = (iso?: string | null) => (iso ? new Date(iso).getTime() : 0);
 
@@ -77,11 +88,6 @@ const timeAgo = (time: number) => {
 
 const formatReplyCount = (n: number) => `${n} ${n === 1 ? 'reply' : 'replies'}`;
 
-/* ------------------------------------------------------------------ */
-/* Shared styles                                                       */
-/* Rules: serif = headings/titles only. Sans = buttons, meta, body.    */
-/* One primary action per card; all other actions share SECONDARY.     */
-/* ------------------------------------------------------------------ */
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-highlight';
 const BTN_BASE = `inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-[9px] font-sans text-[13px] whitespace-nowrap transition-colors cursor-pointer ${FOCUS}`;
 const BTN_PRIMARY = `${BTN_BASE} bg-theme-primary text-theme-on-primary font-semibold hover:bg-theme-primary/90 disabled:opacity-50`;
@@ -131,19 +137,7 @@ const ModalShell: React.FC<{
 };
 
 export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
-  user = {
-    id: '',
-    name: 'Caleb',
-    title: 'Monastic Scholar',
-    location: 'Oxford, UK',
-    memberSince: '2023',
-    avatar: '',
-    booksRead: 0,
-    notesCount: 0,
-    dayStreak: 0,
-    goalTarget: 24,
-    topics: ['Patristics', 'Early Church']
-  },
+  user = EMPTY_USER,
   userId,
   books = [],
   activePath = null,
@@ -153,7 +147,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onOpenSeminar,
   onShowToast,
   onNavigateToDiscussion,
-  onNavigateToReview
+  onNavigateToReview,
 }) => {
   const { isAmharic } = useLanguage();
   const queryClient = useQueryClient();
@@ -175,7 +169,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         /* storage unavailable */
       }
     },
-    [seenKey]
+    [seenKey],
   );
 
   const { data: library = [], isPending: isLibraryPending } = useQuery({
@@ -184,14 +178,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     enabled: Boolean(currentUserId),
   });
 
-  // This is a compact home-feed snapshot, not the paginated Discussions cache.
-  // A useQuery cache must never share a key with useInfiniteQuery.
   const { data: discussionsData, isPending: isPostsPending } = useQuery({
     queryKey: ['home-discussions'],
     queryFn: () => loadDiscussionsWithAuthors(),
   });
 
-  // Safely unwrap whether loadDiscussionsWithAuthors returns an array or a paginated page object
   const posts: Post[] = useMemo(() => {
     if (Array.isArray(discussionsData)) return discussionsData;
     if (discussionsData && typeof discussionsData === 'object') {
@@ -210,15 +201,12 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   });
 
   const reviews = useMemo(() => {
-    if (Array.isArray(reviewsData)) return reviewsData;
-    if (reviewsData && typeof reviewsData === 'object') {
-      const candidate =
-        (reviewsData as any).items ??
-        (reviewsData as any).reviews ??
-        (reviewsData as any).data;
-      if (Array.isArray(candidate)) return candidate;
-    }
-    return [];
+    const raw = Array.isArray(reviewsData)
+      ? reviewsData
+      : reviewsData && typeof reviewsData === 'object'
+        ? ((reviewsData as any).items ?? (reviewsData as any).reviews ?? (reviewsData as any).data ?? [])
+        : [];
+    return Array.isArray(raw) ? raw.filter((r: any) => r.status === 'published' || !r.status) : [];
   }, [reviewsData]);
 
   const isFeedPending = isPostsPending || isReviewsPending;
@@ -244,37 +232,43 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       if (!post.book_id) return;
       const entry = (stats[post.book_id] ??= { fresh: 0, total: 0 });
       entry.total += post.reply_count ?? 0;
-      if (post.user_id !== currentUserId && ts(post.created_at) > lastSeen) entry.fresh += 1;
+      if (post.author_id !== currentUserId && ts(post.created_at) > lastSeen) entry.fresh += 1;
     });
     return stats;
   }, [posts, currentUserId, lastSeen]);
 
-  const readingTreatises = useMemo<ReadingTreatise[]>(() => library
-    .filter((entry) => entry.status === 'reading')
-    .sort((a, b) => {
-      const timeDiff = ts((b as any).updated_at) - ts((a as any).updated_at);
-      if (timeDiff !== 0) return timeDiff;
-      return (b.pages_read ?? 0) - (a.pages_read ?? 0);
-    })
-    .flatMap((entry) => {
-      const book = books.find((candidate) => candidate.id === entry.book_id);
-      if (!book) return [];
-      const progress = book.page_count
-        ? Math.min(100, Math.round((entry.pages_read / book.page_count) * 100))
-        : 0;
-      return [{
-        id: book.id,
-        title: book.title,
-        author: book.author_name,
-        pagesRead: entry.pages_read ?? 0,
-        pageCount: book.page_count ?? null,
-        progress,
-        cover: (book as Book & { cover_url?: string | null }).cover_url ?? null,
-        discussionPrompt: `Discuss ${book.title}`,
-        discussionReplies: seminarStats[book.id]?.total ?? 0,
-        seminarNew: seminarStats[book.id]?.fresh ?? 0,
-      }];
-    }), [library, books, seminarStats]);
+  const readingTreatises = useMemo<ReadingTreatise[]>(
+    () =>
+      library
+        .filter((entry) => entry.status === 'reading')
+        .sort((a, b) => {
+          const timeDiff = ts((b as any).updated_at) - ts((a as any).updated_at);
+          if (timeDiff !== 0) return timeDiff;
+          return (b.pages_read ?? 0) - (a.pages_read ?? 0);
+        })
+        .flatMap((entry) => {
+          const book = books.find((candidate) => candidate.id === entry.book_id);
+          if (!book) return [];
+          const progress = book.page_count
+            ? Math.min(100, Math.round((entry.pages_read / book.page_count) * 100))
+            : 0;
+          return [
+            {
+              id: book.id,
+              title: book.title,
+              author: book.author_name,
+              pagesRead: entry.pages_read ?? 0,
+              pageCount: book.page_count ?? null,
+              progress,
+              cover: (book as Book & { cover_url?: string | null }).cover_url ?? null,
+              discussionPrompt: `Discuss ${book.title}`,
+              discussionReplies: seminarStats[book.id]?.total ?? 0,
+              seminarNew: seminarStats[book.id]?.fresh ?? 0,
+            },
+          ];
+        }),
+    [library, books, seminarStats],
+  );
 
   const [selectedTreatiseId, setSelectedTreatiseId] = useState<string | null>(null);
   const [isBookPickerOpen, setIsBookPickerOpen] = useState(false);
@@ -307,9 +301,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     ? Math.max(0, readingTreatises.findIndex((t) => t.id === activeTreatise.id))
     : 0;
 
-  // Show at most 4 books with the current book centered in the available window.
-  // If current is the last book, show it at the bottom with the 3 books before it (4 total).
-  // If current is near the start, show it near the top with the books after it (4 total).
   const visiblePathWindow = useMemo(() => {
     if (!activePath || activePath.steps.length === 0) {
       return { steps: [], hasBefore: false, hasAfter: false };
@@ -319,11 +310,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     const foundIndex = steps.findIndex((s) => s.status === 'current');
     const centerIndex = foundIndex !== -1 ? foundIndex : 0;
 
-    // Place centerIndex as close to the middle of the 4-item window as possible (slot 1 or 2)
     let start = Math.max(0, centerIndex - 1);
     let end = Math.min(steps.length, start + maxVisible);
 
-    // If we hit the end of the path (e.g. current is the last book), pull start back so 4 books still show
     if (end - start < maxVisible) {
       start = Math.max(0, end - maxVisible);
     }
@@ -344,7 +333,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     const personal: FeedItem[] = [];
     if (currentUserId) {
       normalPosts.forEach((post) => {
-        if (post.user_id !== currentUserId) return;
+        if (post.author_id !== currentUserId) return;
         const latest = ts(post.created_at);
         personal.push({
           key: `d-${post.id}`,
@@ -424,17 +413,14 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     }
   };
 
-  // Reading Logger Modal State
   const [isLoggerModalOpen, setIsLoggerModalOpen] = useState(false);
   const [loggerBook, setLoggerBook] = useState('');
   const [loggerPagesRead, setLoggerPagesRead] = useState(12);
 
-  // Write Notes Modal State
   const [activeNotesBook, setActiveNotesBook] = useState<{ id: string; title: string; location: string } | null>(null);
   const [newNoteTitle, setNewNoteTitle] = useState('');
   const [newNoteText, setNewNoteText] = useState('');
 
-  // Discussion Modal State
   const [activeDiscussionBook, setActiveDiscussionBook] = useState<{
     id: string;
     title: string;
@@ -450,6 +436,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['notes', currentUserId] });
+      await queryClient.invalidateQueries({ queryKey: ['notes', 'all', currentUserId] });
       onShowToast?.(`Marginal note saved for ${activeNotesBook?.title ?? 'book'}`);
       onUpdateUser?.({ notesCount: user.notesCount + 1 });
       setNewNoteTitle('');
@@ -492,17 +479,26 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const firstName = user.name?.split(' ')[0] ?? '';
   const hour = new Date().getHours();
+  const timeGreeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const greeting = isAmharic
-    ? `ሰላም, ${firstName}`
-    : `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}, ${firstName}`;
+    ? firstName
+      ? `ሰላም, ${firstName}`
+      : 'ሰላም'
+    : firstName
+      ? `${timeGreeting}, ${firstName}`
+      : timeGreeting;
 
   const activeProgressLabel = activeTreatise
     ? activeTreatise.pagesRead > 0
-      ? (activeTreatise.pageCount ? `Page ${activeTreatise.pagesRead} of ${activeTreatise.pageCount}` : `Page ${activeTreatise.pagesRead}`)
+      ? activeTreatise.pageCount
+        ? `Page ${activeTreatise.pagesRead} of ${activeTreatise.pageCount}`
+        : `Page ${activeTreatise.pagesRead}`
       : 'Not started'
     : '';
   const activeLocationSub = activeTreatise
-    ? (activeTreatise.pagesRead > 0 ? `Page ${activeTreatise.pagesRead}` : 'In progress')
+    ? activeTreatise.pagesRead > 0
+      ? `Page ${activeTreatise.pagesRead}`
+      : 'In progress'
     : '';
 
   return (
@@ -511,7 +507,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-24 md:pb-14 transition-colors duration-200 selection:bg-theme-accent-light selection:text-theme-accent font-sans antialiased"
     >
       <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-8 pb-10 flex-1 flex flex-col gap-9">
-        {/* DESK GREETING HEADER (gold rule) */}
         <header id="archival-header" className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pb-4 border-b-2 border-theme-highlight select-none">
           <div>
             <p className="text-[13px] font-sans font-semibold uppercase tracking-[0.12em] text-theme-muted mb-1">
@@ -523,7 +518,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           </div>
         </header>
 
-        {/* READING + PATH */}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-stretch">
           <section id="home-currently-reading" aria-label="Currently Reading" className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2 min-h-[26px]">
@@ -691,7 +685,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
             )}
           </section>
 
-          {/* YOUR PATH (entire card is clickable to open Paths) */}
           <section aria-label="Your path" className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2 min-h-[26px]">
               <h2 className={SECTION_LABEL}>{isAmharic ? 'መንገድዎ' : 'YOUR PATH'}</h2>
@@ -793,7 +786,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           </section>
         </div>
 
-        {/* YOUR FEED */}
         <section id="journal-colloquium-feed" aria-label="Your Feed" className="space-y-3">
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -819,48 +811,49 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               <p className="py-6 text-center text-sm text-theme-muted">Loading your feed...</p>
             ) : feedItems.length === 0 ? (
               <p className="py-6 text-center text-sm text-theme-muted">No discussions or reviews yet.</p>
-            ) : feedItems.map((item) => (
-              <article
-                key={item.key}
-                role="link"
-                tabIndex={0}
-                onClick={() => openFeedItem(item)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') openFeedItem(item);
-                }}
-                className={`bg-theme-surface border border-theme rounded-[14px] px-5 py-4 hover:border-theme-strong transition-colors cursor-pointer group flex items-center gap-3 ${FOCUS}`}
-              >
-                {item.highlight && (
-                  <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full flex-none bg-theme-highlight" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-serif font-semibold text-lg sm:text-xl text-theme-main group-hover:text-theme-accent leading-snug transition-colors line-clamp-2">
-                    {item.title}
-                  </h3>
-                  <div className="mt-1.5 flex items-center gap-2.5 flex-wrap text-sm text-theme-muted font-sans">
-                    <span
-                      className={`inline-block text-[13px] font-semibold px-2.5 py-0.5 rounded-full ${
-                        item.highlight ? 'bg-theme-primary text-theme-on-primary' : 'bg-theme-subtle text-theme-main border border-theme'
-                      }`}
-                    >
-                      {item.tag}
-                    </span>
-                    <span>{item.meta}</span>
+            ) : (
+              feedItems.map((item) => (
+                <article
+                  key={item.key}
+                  role="link"
+                  tabIndex={0}
+                  onClick={() => openFeedItem(item)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') openFeedItem(item);
+                  }}
+                  className={`bg-theme-surface border border-theme rounded-[14px] px-5 py-4 hover:border-theme-strong transition-colors cursor-pointer group flex items-center gap-3 ${FOCUS}`}
+                >
+                  {item.highlight && (
+                    <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full flex-none bg-theme-highlight" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-serif font-semibold text-lg sm:text-xl text-theme-main group-hover:text-theme-accent leading-snug transition-colors line-clamp-2">
+                      {item.title}
+                    </h3>
+                    <div className="mt-1.5 flex items-center gap-2.5 flex-wrap text-sm text-theme-muted font-sans">
+                      <span
+                        className={`inline-block text-[13px] font-semibold px-2.5 py-0.5 rounded-full ${
+                          item.highlight ? 'bg-theme-primary text-theme-on-primary' : 'bg-theme-subtle text-theme-main border border-theme'
+                        }`}
+                      >
+                        {item.tag}
+                      </span>
+                      <span>{item.meta}</span>
+                    </div>
                   </div>
-                </div>
-                {item.count && (
-                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-theme-body font-sans whitespace-nowrap">
-                    <span className="material-symbols-outlined text-[18px] text-theme-muted" aria-hidden="true">forum</span>
-                    {item.count}
-                  </span>
-                )}
-              </article>
-            ))}
+                  {item.count && (
+                    <span className="inline-flex items-center gap-1.5 text-sm font-medium text-theme-body font-sans whitespace-nowrap">
+                      <span className="material-symbols-outlined text-[18px] text-theme-muted" aria-hidden="true">forum</span>
+                      {item.count}
+                    </span>
+                  )}
+                </article>
+              ))
+            )}
           </div>
         </section>
       </div>
 
-      {/* MODAL: LOG READING */}
       {isLoggerModalOpen && (
         <ModalShell
           as="form"
@@ -909,7 +902,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         </ModalShell>
       )}
 
-      {/* MODAL: WRITE NOTES */}
       {activeNotesBook && (
         <ModalShell
           label="MARGINAL NOTE"
@@ -945,7 +937,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         </ModalShell>
       )}
 
-      {/* MODAL: DISCUSSION */}
       {activeDiscussionBook && (
         <ModalShell
           label="COLLOQUIUM DISCUSSION"
