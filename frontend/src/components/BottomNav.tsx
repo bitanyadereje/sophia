@@ -14,14 +14,24 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentScreen, onNavigate,
     if (currentScreen === 'home') {
       return 'home';
     }
-    if (currentScreen === 'discussions' || currentScreen === 'colloquium' || currentScreen === 'reviews' || currentScreen === 'book-detail' || currentScreen === 'seminar' || currentScreen === 'review-detail') {
+    if (
+      currentScreen === 'discussions' ||
+      currentScreen === 'colloquium' ||
+      currentScreen === 'reviews' ||
+      currentScreen === 'book-detail' ||
+      currentScreen === 'seminar' ||
+      currentScreen === 'review-detail'
+    ) {
       return 'discussions';
     }
     if (currentScreen === 'paths' || currentScreen === 'path-detail') {
       return 'paths';
     }
+    if (currentScreen === 'profile' || currentScreen === 'bookmarks') {
+      return 'profile';
+    }
     if (currentScreen === 'library' || currentScreen === 'notes') {
-      return 'library';
+      return 'home';
     }
     return 'home';
   };
@@ -32,7 +42,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentScreen, onNavigate,
     { id: 'home', label: isAmharic ? 'መነሻ' : 'Home', icon: 'temple_buddhist' },
     { id: 'discussions', label: isAmharic ? 'ውይይቶች' : 'Discussions', icon: 'forum' },
     { id: 'paths', label: isAmharic ? 'የሶፊያ መንገዶች' : 'Sophia paths', icon: 'alt_route' },
-    { id: 'profile', label: isAmharic ? 'መገለጫ' : 'Profile', icon: 'person' }
+    { id: 'profile', label: isAmharic ? 'መገለጫ' : 'Profile', icon: 'person' },
   ];
 
   const getNavContainerClasses = () => {

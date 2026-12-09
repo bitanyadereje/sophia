@@ -100,27 +100,48 @@ export const buildCommentTree = (flatComments: ReviewCommentWithAuthor[]): Revie
   return roots;
 };
 
+export const getCommentLikesBatch = async (
+  commentIds: string[],
+  userId?: string,
+): Promise<Record<string, ReviewLikeData>> => {
+  if (commentIds.length === 0) return {};
+
+  const [allLikesRes, userLikesRes] = await Promise.all([
+    supabase.from('review_comment_likes').select('comment_id').in('comment_id', commentIds),
+    userId
+      ? supabase
+          .from('review_comment_likes')
+          .select('comment_id')
+          .eq('user_id', userId)
+          .in('comment_id', commentIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (allLikesRes.error) throw allLikesRes.error;
+  if (userLikesRes.error) throw userLikesRes.error;
+
+  const counts = new Map<string, number>();
+  for (const row of allLikesRes.data ?? []) {
+    counts.set(row.comment_id, (counts.get(row.comment_id) ?? 0) + 1);
+  }
+  const likedByMe = new Set((userLikesRes.data ?? []).map((row) => row.comment_id));
+
+  const result: Record<string, ReviewLikeData> = {};
+  for (const id of commentIds) {
+    result[id] = {
+      totalLikes: counts.get(id) ?? 0,
+      isLikedByMe: likedByMe.has(id),
+    };
+  }
+  return result;
+};
+
 export const getCommentLikeData = async (
   commentId: string,
   userId?: string,
 ): Promise<ReviewLikeData> => {
-  const { count, error: countError } = await supabase
-    .from('review_comment_likes')
-    .select('*', { count: 'exact', head: true })
-    .eq('comment_id', commentId);
-  if (countError) throw countError;
-
-  if (!userId) return { totalLikes: count ?? 0, isLikedByMe: false };
-
-  const { data, error } = await supabase
-    .from('review_comment_likes')
-    .select('comment_id')
-    .eq('comment_id', commentId)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) throw error;
-
-  return { totalLikes: count ?? 0, isLikedByMe: data !== null };
+  const batch = await getCommentLikesBatch([commentId], userId);
+  return batch[commentId] ?? { totalLikes: 0, isLikedByMe: false };
 };
 
 export const toggleCommentLike = async (

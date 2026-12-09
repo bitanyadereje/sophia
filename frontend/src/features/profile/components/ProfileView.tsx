@@ -6,10 +6,17 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { useLanguage } from '../../../context/LanguageContext';
 import { supabase } from '../../../lib/supabase';
 import { loadUserLibrary } from '../../library/library.service';
+import {
+  deleteOwnAccount,
+  exportUserMarginaliaMarkdown,
+  loadProfileContributions,
+  normalizeUsername,
+  updateProfile,
+} from '../profile.service';
 
 interface ProfileViewProps {
-  user: UserProfile;
-  onUpdateUser: (updated: Partial<UserProfile>) => void;
+  user: UserProfile & { username?: string };
+  onUpdateUser: (updated: Partial<UserProfile & { username?: string }>) => void;
   onAvatarUpload?: (file: File) => void;
   onNavigate: (screen: ScreenId) => void;
   onOpenAuth?: () => void;
@@ -29,6 +36,8 @@ interface ArchiveEntry {
   createdAt: string;
 }
 
+const USERNAME_REGEX = /^[a-z0-9_]{3,30}$/;
+
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   onUpdateUser,
@@ -46,16 +55,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     queryFn: () => loadUserLibrary(user.id),
     enabled: Boolean(user.id),
   });
+
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [editName, setEditName] = useState(user.name);
-  const [editTitle, setEditTitle] = useState(user.title);
-  const [editLocation, setEditLocation] = useState(user.location);
+  const [editUsername, setEditUsername] = useState(user.username || '');
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
 
-  // Collapsible Intellectual Archive
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [showAllArchive, setShowAllArchive] = useState(false);
 
-  // Active Security Drawer ('email' | 'password' | null)
   const [activeSecurityDrawer, setActiveSecurityDrawer] = useState<'email' | 'password' | null>(null);
   const [newEmail, setNewEmail] = useState('');
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
@@ -66,27 +75,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
 
-  // Delete Account Modal
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
-  // Export state
   const [isExportingNotes, setIsExportingNotes] = useState(false);
 
-  // Fetch auth user email + derived scholarly contributions from existing tables
   const { data: contributionData, isPending: isStatsPending } = useQuery({
     queryKey: ['profile-contributions', user.id],
     enabled: Boolean(user.id),
     queryFn: async () => {
-      const [
-        authRes,
-        reviewsRes,
-        discussionsRes,
-        pathsRes,
-        notesCountRes,
-      ] = await Promise.all([
-        supabase.auth.getUser(),
+      const [stats, reviewsRes, discussionsRes, pathsRes] = await Promise.all([
+        loadProfileContributions(user.id),
         supabase
           .from('reviews')
           .select('id, title, content, rating, status, created_at, book:books(title)')
@@ -95,49 +96,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         supabase
           .from('discussion_posts')
           .select('id, content, parent_id, reply_count, created_at')
-          .eq('user_id', user.id)
+          .eq('author_id', user.id)
           .order('created_at', { ascending: false }),
         supabase
           .from('reading_paths')
           .select('id, title, status, created_at')
           .eq('creator_id', user.id)
           .order('created_at', { ascending: false }),
-        supabase
-          .from('notes')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', user.id),
       ]);
 
-      const reviews = reviewsRes.data ?? [];
-      const discussions = discussionsRes.data ?? [];
-      const paths = pathsRes.data ?? [];
-
-      const publishedReviewsCount = reviews.filter((r: any) => r.status === 'published' || !r.status).length;
-
-      const authUser = authRes.data?.user;
-      const providers = Array.from(
-        new Set<string>([
-          ...(authUser?.identities?.map((identity) => identity.provider) ?? []),
-          ...(((authUser?.app_metadata as { providers?: string[] } | undefined)?.providers) ?? []),
-        ])
-      );
-
       return {
-        email: authUser?.email ?? '',
-        providers,
-        reviewsPublished: publishedReviewsCount,
-        discussionsCount: discussions.length,
-        pathsCurated: paths.length,
-        privateNotesCount: notesCountRes.count ?? 0,
-        reviews,
-        discussions,
-        paths,
+        ...stats,
+        reviews: reviewsRes.data ?? [],
+        discussions: discussionsRes.data ?? [],
+        paths: pathsRes.data ?? [],
       };
     },
   });
 
-  // Account email + sign-in methods. Kept separate from the (heavy) contributions query so this
-  // information still shows up even if that query is slow or fails.
   const { data: authInfo } = useQuery({
     queryKey: ['auth-identities', user.id],
     enabled: Boolean(user.id),
@@ -150,13 +126,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         new Set<string>([
           ...(authUser?.identities?.map((identity) => identity.provider) ?? []),
           ...(((authUser?.app_metadata as { providers?: string[] } | undefined)?.providers) ?? []),
-        ])
+        ]),
       );
       return { email: authUser?.email ?? '', providers };
     },
   });
 
-  // Build unified chronological archive list
   const archiveEntries = useMemo<ArchiveEntry[]>(() => {
     if (!contributionData) return [];
     const entries: ArchiveEntry[] = [];
@@ -204,47 +179,69 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const visibleArchiveEntries = showAllArchive ? archiveEntries : archiveEntries.slice(0, 3);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const accountEmail = authInfo?.email || contributionData?.email || '';
+  const authProviders: string[] = authInfo?.providers ?? [];
+  const isAuthInfoLoading = !authInfo && !contributionData;
+  const hasPassword = authProviders.includes('email') || passwordJustSet;
+  const oauthProviders = authProviders.filter((provider) => provider !== 'email');
+  const providerLabel = (provider: string) =>
+    provider === 'email'
+      ? isAmharic
+        ? 'ኢሜይል እና የይለፍ ቃል'
+        : 'Email & password'
+      : provider.charAt(0).toUpperCase() + provider.slice(1);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateUser({
-      name: editName,
-      title: editTitle,
-      location: editLocation,
-    });
-    setIsEditProfileOpen(false);
-    onShowToast(isAmharic ? 'መገለጫ ተዘምኗል' : 'Profile updated');
+    if (isSavingProfile) return;
+
+    const normalizedUsername = normalizeUsername(editUsername);
+    if (!USERNAME_REGEX.test(normalizedUsername)) {
+      setUsernameError(
+        isAmharic
+          ? 'የተጠቃሚ ስም ከ3-30 ፊደላት፣ ቁጥሮች ወይም (_) መሆን አለበት'
+          : 'Username must be 3–30 characters using lowercase letters, numbers, or underscores.',
+      );
+      return;
+    }
+
+    setUsernameError(null);
+    setIsSavingProfile(true);
+    try {
+      await updateProfile(user.id, {
+        name: editName,
+        username: normalizedUsername,
+      });
+
+      onUpdateUser({
+        name: editName.trim(),
+        username: normalizedUsername,
+      });
+      setIsEditProfileOpen(false);
+      onShowToast(isAmharic ? 'መገለጫ ተዘምኗል' : 'Profile updated');
+    } catch (err: any) {
+      const msg = err?.message || (isAmharic ? 'መገለጫ ማዘመን አልተቻለም' : 'Could not update profile');
+      if (msg.includes('already taken') || msg.includes('3–30')) {
+        setUsernameError(msg);
+      } else {
+        onShowToast(msg);
+      }
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
   const handleExportMarkdown = async () => {
     if (!user.id || isExportingNotes) return;
     setIsExportingNotes(true);
     try {
-      const { data, error } = await supabase
-        .from('notes')
-        .select('id, title, content, created_at, book:books(title, author_name)')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      if (!data || data.length === 0) {
+      const markdown = await exportUserMarginaliaMarkdown(user.id, user.name);
+      if (!markdown) {
         onShowToast(isAmharic ? 'ምንም የግል ማስታወሻ አልተገኘም' : 'No private notes to export yet');
         return;
       }
 
-      const lines = [
-        `# Sophia Marginalia & Reading Notes`,
-        `Reader: ${user.name || 'Scholar'}`,
-        `Exported: ${new Date().toLocaleDateString()}`,
-        ``,
-        ...data.map((note: any) => {
-          const bookObj = Array.isArray(note.book) ? note.book[0] : note.book;
-          const heading = note.title || bookObj?.title || 'Untitled Note';
-          const sub = bookObj?.title ? `*${bookObj.title}${bookObj.author_name ? ` — ${bookObj.author_name}` : ''}* · ` : '';
-          return `## ${heading}\n${sub}${new Date(note.created_at).toLocaleDateString()}\n\n${note.content}\n\n---`;
-        }),
-      ];
-
-      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -260,16 +257,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  // Sign-in methods tied to this account (from Supabase identities).
-  const accountEmail = authInfo?.email || contributionData?.email || '';
-  const authProviders: string[] = authInfo?.providers ?? contributionData?.providers ?? [];
-  const isAuthInfoLoading = !authInfo && !contributionData;
-  const hasPassword = authProviders.includes('email') || passwordJustSet;
-  const oauthProviders = authProviders.filter((provider) => provider !== 'email');
-  const providerLabel = (provider: string) =>
-    provider === 'email' ? (isAmharic ? 'ኢሜይል እና የይለፍ ቃል' : 'Email & password')
-      : provider.charAt(0).toUpperCase() + provider.slice(1);
-
   const handleUpdateEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail.trim()) return;
@@ -277,13 +264,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const { error } = await supabase.auth.updateUser(
         { email: newEmail.trim() },
-        { emailRedirectTo: window.location.origin }
+        { emailRedirectTo: window.location.origin },
       );
       if (error) throw error;
       onShowToast(
         isAmharic
           ? 'የማረጋገጫ ሊንኮች ወደ አሁኑ እና አዲሱ ኢሜይልዎ ተልከዋል። ለውጡን ለማጠናቀቅ ሁለቱንም ይክፈቱ።'
-          : 'We sent confirmation links to your current and new email addresses. Open both to finish the change.'
+          : 'We sent confirmation links to your current and new email addresses. Open both to finish the change.',
       );
       setNewEmail('');
       setActiveSecurityDrawer(null);
@@ -310,7 +297,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
     setIsUpdatingPassword(true);
     try {
-      // Re-verify the current password before allowing a change (accounts that already have one).
       if (hasPassword) {
         if (!accountEmail) {
           onShowToast(isAmharic ? 'መለያዎ እየተጫነ ነው፣ እባክዎ እንደገና ይሞክሩ' : 'Your account is still loading. Try again in a moment.');
@@ -330,8 +316,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       if (error) throw error;
       onShowToast(
         hasPassword
-          ? (isAmharic ? 'የይለፍ ቃል ተቀይሯል' : 'Password updated')
-          : (isAmharic ? 'የይለፍ ቃል ተቀምጧል' : 'Password set. You can now also sign in with email and password.')
+          ? isAmharic
+            ? 'የይለፍ ቃል ተቀይሯል'
+            : 'Password updated'
+          : isAmharic
+            ? 'የይለፍ ቃል ተቀምጧል'
+            : 'Password set. You can now also sign in with email and password.',
       );
       setPasswordJustSet(true);
       setCurrentPassword('');
@@ -349,30 +339,62 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (deleteConfirmText !== 'DELETE' || isDeletingAccount) return;
+    if (hasPassword && !deletePassword) {
+      onShowToast(
+        isAmharic ? 'መለያን ለመሰረዝ የይለፍ ቃልዎን ያስገቡ' : 'Enter your password to confirm account deletion',
+      );
+      return;
+    }
+
     setIsDeletingAccount(true);
     try {
-      const { error } = await supabase.rpc('delete_own_account');
-      if (error) throw error;
+      if (hasPassword) {
+        if (!accountEmail) {
+          onShowToast(
+            isAmharic ? 'መለያዎ እየተጫነ ነው፣ እባክዎ እንደገና ይሞክሩ' : 'Your account is still loading. Try again in a moment.',
+          );
+          return;
+        }
+        const { error: verifyError } = await supabase.auth.signInWithPassword({
+          email: accountEmail,
+          password: deletePassword,
+        });
+        if (verifyError) {
+          onShowToast(
+            isAmharic ? 'የይለፍ ቃል ትክክል አይደለም። መለያ አልተሰረዘም።' : 'Incorrect password. Account was not deleted.',
+          );
+          return;
+        }
+      }
+
+      await deleteOwnAccount();
+      setDeletePassword('');
+      setDeleteConfirmText('');
       setIsDeleteModalOpen(false);
       onShowToast(isAmharic ? 'መለያዎ ተሰርዟል' : 'Your account has been permanently deleted');
       await onSignOut?.();
     } catch (err: any) {
       console.error('Account deletion failed:', err);
-      onShowToast(err?.message || 'Account deletion RPC not configured yet');
+      const rawMessage = String(err?.message || 'Could not delete account.');
+      const friendly =
+        rawMessage.toLowerCase().includes('last admin') || rawMessage.toLowerCase().includes('only admin')
+          ? (isAmharic
+              ? 'የመጨረሻው አስተዳዳሪ ስለሆኑ መለያውን መሰረዝ አይቻልም። መጀመሪያ ሌላ አስተዳዳሪ ይሰይሙ።'
+              : 'You are the last admin. Assign another admin before deleting this account.')
+          : rawMessage;
+      onShowToast(friendly);
     } finally {
       setIsDeletingAccount(false);
     }
   };
 
   const subtitleParts = [
-    user.location?.trim(),
     user.memberSince?.trim() ? `${isAmharic ? 'የተቀላቀሉት' : 'Joined'} ${user.memberSince.trim()}` : '',
   ].filter(Boolean);
 
   return (
     <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-28 md:pb-16 transition-colors duration-200">
       <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12 flex flex-col gap-6">
-        {/* Scholar Header Card — Preserved */}
         <article className="bg-theme-surface rounded-2xl p-5 sm:p-7 border border-theme shadow-sm flex flex-col gap-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4">
@@ -407,7 +429,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
 
               <div className="flex flex-col">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <h1 className="font-serif text-[19px] sm:text-[22px] font-bold text-theme-main">{user.name}</h1>
                   <span
                     className="material-symbols-outlined text-[16px] text-theme-accent"
@@ -415,8 +437,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   >
                     verified
                   </span>
+                  {user.username && (
+                    <span className="text-xs font-mono text-theme-muted bg-theme-subtle px-2 py-0.5 rounded-full border border-theme">
+                      @{user.username.replace(/^@/, '')}
+                    </span>
+                  )}
                 </div>
-                {user.title && <span className="text-xs sm:text-sm text-theme-muted">{user.title}</span>}
                 {subtitleParts.length > 0 && (
                   <span className="text-[11px] sm:text-xs text-theme-subtle mt-0.5">
                     {subtitleParts.join(' · ')}
@@ -428,8 +454,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               onClick={() => {
                 setEditName(user.name);
-                setEditTitle(user.title);
-                setEditLocation(user.location);
+                setEditUsername(user.username || '');
+                setUsernameError(null);
                 setIsEditProfileOpen(true);
               }}
               className="self-start sm:self-center px-3 py-2 rounded-lg text-theme-muted hover:text-theme-main hover:bg-theme-subtle border border-theme flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
@@ -440,7 +466,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
-          {/* 4 Derived Scholarly Contribution Metrics */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-theme">
             <div className="bg-theme-subtle rounded-xl p-3 text-center border border-theme">
               <span className="font-serif text-xl sm:text-2xl font-bold text-theme-main block">
@@ -476,7 +501,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Private Marginalia Footnote */}
           <div className="flex items-center justify-between text-xs pt-1 text-theme-muted">
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[15px] text-theme-subtle">lock</span>
@@ -496,7 +520,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </article>
 
-        {/* Collapsible Unified Intellectual Archive */}
         <section className="bg-theme-surface rounded-xl border border-theme shadow-sm overflow-hidden">
           <button
             type="button"
@@ -577,7 +600,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </section>
 
-        {/* Settings & Appearance */}
         <section className="bg-theme-surface rounded-xl p-5 sm:p-6 border border-theme shadow-sm flex flex-col gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-theme gap-2">
             <div>
@@ -593,7 +615,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </span>
           </div>
 
-          {/* Complete Manuscript Themes Grid Selector */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-theme-muted flex items-center gap-1.5">
@@ -664,7 +685,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Active Theme Detailed Palette Showcase */}
           {(() => {
             const current = THEMES_LIST.find((t) => t.id === theme) || THEMES_LIST[0];
             return (
@@ -707,7 +727,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             );
           })()}
 
-          {/* Interface Language */}
           <div className="flex items-center justify-between py-2.5 border-t border-theme">
             <div className="flex items-center gap-3">
               <span className="material-symbols-outlined text-theme-subtle text-[20px]">translate</span>
@@ -753,7 +772,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </section>
 
-        {/* Account & Security — Clean Clickable Chevron Rows (No Boxed Row Buttons) */}
         <section className="bg-theme-surface rounded-xl p-5 sm:p-6 border border-theme shadow-sm flex flex-col">
           <div className="pb-3 border-b border-theme">
             <h2 className="font-serif text-[16px] font-bold text-theme-main">
@@ -765,7 +783,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="divide-y divide-theme">
-            {/* Email Address Row */}
             <div>
               <button
                 type="button"
@@ -798,36 +815,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       : 'We will send a confirmation link to both your current and your new email address. Open both to finish the change.'}
                   </p>
                   <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder={isAmharic ? 'አዲስ ኢሜይል ያስገቡ' : 'Enter new email address'}
-                    className="flex-1 bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-xs text-theme-main focus:outline-none focus:border-theme-accent"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveSecurityDrawer(null)}
-                      className="px-3 py-2 text-xs text-theme-muted hover:text-theme-main cursor-pointer"
-                    >
-                      {t('common.cancel', 'Cancel')}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isUpdatingEmail || !newEmail.trim()}
-                      className="px-3.5 py-2 rounded-lg bg-theme-main text-theme-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {isUpdatingEmail ? 'Sending...' : (isAmharic ? 'ኢሜይል ቀይር' : 'Update Email')}
-                    </button>
-                  </div>
+                    <input
+                      type="email"
+                      required
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      placeholder={isAmharic ? 'አዲስ ኢሜይል ያስገቡ' : 'Enter new email address'}
+                      className="flex-1 bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-xs text-theme-main focus:outline-none focus:border-theme-accent"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSecurityDrawer(null)}
+                        className="px-3 py-2 text-xs text-theme-muted hover:text-theme-main cursor-pointer"
+                      >
+                        {t('common.cancel', 'Cancel')}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isUpdatingEmail || !newEmail.trim()}
+                        className="px-3.5 py-2 rounded-lg bg-theme-main text-theme-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isUpdatingEmail ? 'Sending...' : (isAmharic ? 'ኢሜይል ቀይር' : 'Update Email')}
+                      </button>
+                    </div>
                   </div>
                 </form>
               )}
             </div>
 
-            {/* Password Row */}
             <div>
               <button
                 type="button"
@@ -921,25 +937,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
 
-            {/* Connected Sign-in Methods Row (read-only) */}
-            {(
-              <div className="py-3.5 flex items-center gap-3">
-                <span className="material-symbols-outlined text-theme-subtle text-[20px]">link</span>
-                <div className="min-w-0">
-                  <span className="text-xs font-semibold text-theme-main block">
-                    {isAmharic ? 'የተገናኙ የመግቢያ መንገዶች' : 'Connected sign-in methods'}
-                  </span>
-                  <span className="text-[11px] text-theme-subtle block">
-                    {isAuthInfoLoading
-                      ? (isAmharic ? 'በመጫን ላይ...' : 'Loading...')
-                      : [...(hasPassword ? ['email'] : []), ...oauthProviders].map(providerLabel).join(' · ')
-                        || (isAmharic ? 'ምንም የለም' : 'None')}
-                  </span>
-                </div>
+            <div className="py-3.5 flex items-center gap-3">
+              <span className="material-symbols-outlined text-theme-subtle text-[20px]">link</span>
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-theme-main block">
+                  {isAmharic ? 'የተገናኙ የመግቢያ መንገዶች' : 'Connected sign-in methods'}
+                </span>
+                <span className="text-[11px] text-theme-subtle block">
+                  {isAuthInfoLoading
+                    ? (isAmharic ? 'በመጫን ላይ...' : 'Loading...')
+                    : [...(hasPassword ? ['email'] : []), ...oauthProviders].map(providerLabel).join(' · ')
+                      || (isAmharic ? 'ምንም የለም' : 'None')}
+                </span>
               </div>
-            )}
+            </div>
 
-            {/* Export Marginalia Row */}
             <button
               type="button"
               onClick={handleExportMarkdown}
@@ -963,7 +975,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
-          {/* Subtle Danger Zone */}
           <div className="pt-3 mt-1 border-t border-theme flex items-center justify-between">
             <span className="text-[11px] text-theme-subtle">
               {isAmharic ? 'መለያዎን እና ሁሉንም ውሂብ እስከመጨረሻው ይሰርዙ' : 'Permanently remove your profile and reading records'}
@@ -971,6 +982,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                setDeletePassword('');
                 setDeleteConfirmText('');
                 setIsDeleteModalOpen(true);
               }}
@@ -981,7 +993,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </section>
 
-        {/* Sign Out */}
         <button
           onClick={onSignOut}
           className="w-full py-3 rounded-xl border border-theme bg-theme-surface hover:bg-theme-subtle text-red-600 text-xs font-label-md uppercase tracking-wider font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
@@ -991,7 +1002,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </div>
 
-      {/* Edit Profile Modal */}
       {isEditProfileOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
           <form
@@ -1027,26 +1037,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               <div>
                 <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1">
-                  {isAmharic ? 'ማዕረግ / ሚና' : 'Headline / Role'}
+                  {isAmharic ? 'የተጠቃሚ ስም (@username)' : 'Handle (@username)'}
                 </label>
                 <input
                   type="text"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full bg-theme-subtle border border-theme rounded-lg p-2.5 text-xs text-theme-main focus:outline-none focus:border-theme-accent"
+                  required
+                  value={editUsername}
+                  onChange={(e) => {
+                    setEditUsername(e.target.value);
+                    if (usernameError) setUsernameError(null);
+                  }}
+                  placeholder="scholar_handle"
+                  className="w-full bg-theme-subtle border border-theme rounded-lg p-2.5 text-xs font-mono text-theme-main focus:outline-none focus:border-theme-accent"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1">
-                  {isAmharic ? 'አድራሻ' : 'Location'}
-                </label>
-                <input
-                  type="text"
-                  value={editLocation}
-                  onChange={(e) => setEditLocation(e.target.value)}
-                  className="w-full bg-theme-subtle border border-theme rounded-lg p-2.5 text-xs text-theme-main focus:outline-none focus:border-theme-accent"
-                />
+                {usernameError ? (
+                  <p className="text-[11px] text-red-600 mt-1">{usernameError}</p>
+                ) : (
+                  <p className="text-[11px] text-theme-subtle mt-1">
+                    {isAmharic
+                      ? 'ለአስተዳዳሪ ሚና ምደባ የሚያገለግል ልዩ መለያ (3-30 ፊደላት/ቁጥሮች/_)'
+                      : 'Used for @username lookups and admin role assignment (3–30 chars: a-z, 0-9, _).'}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1060,16 +1072,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 rounded-lg bg-theme-main text-theme-surface font-label-md text-xs uppercase tracking-wider font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                disabled={isSavingProfile}
+                className="flex-1 py-2.5 rounded-lg bg-theme-main text-theme-surface font-label-md text-xs uppercase tracking-wider font-semibold cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-50"
               >
-                {isAmharic ? 'መገለጫ አስቀምጥ' : 'Save Profile'}
+                {isSavingProfile
+                  ? (isAmharic ? 'በማስቀመጥ ላይ...' : 'Saving...')
+                  : (isAmharic ? 'መገለጫ አስቀምጥ' : 'Save Profile')}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Delete Account Modal */}
       {isDeleteModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
           <form
@@ -1095,6 +1109,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   ? 'ይህ እርምጃ ወደኋላ መመለስ አይቻልም። ሁሉም የንባብ መዝገቦችዎ እና የግል ማስታወሻዎችዎ ይሰረዛሉ።'
                   : 'This action cannot be undone. Your profile, library shelves, and private marginalia notes will be permanently deleted.'}
               </p>
+
+              {hasPassword && (
+                <div>
+                  <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1.5">
+                    {isAmharic ? 'የይለፍ ቃልዎን ያረጋግጡ' : 'Current Password'}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder={isAmharic ? 'የይለፍ ቃል ያስገቡ' : 'Enter current password'}
+                    className="w-full bg-theme-subtle border border-theme rounded-lg p-2.5 text-xs text-theme-main focus:outline-none focus:border-red-500"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11px] font-label-md uppercase tracking-wider text-theme-muted font-semibold mb-1.5">
                   {isAmharic ? 'ለማረጋገጥ DELETE ብለው ይጻፉ' : 'Type DELETE to confirm'}
@@ -1120,7 +1152,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={deleteConfirmText !== 'DELETE' || isDeletingAccount}
+                disabled={deleteConfirmText !== 'DELETE' || isDeletingAccount || (hasPassword && !deletePassword)}
                 className="flex-1 py-2.5 rounded-lg bg-red-600 text-white font-label-md text-xs uppercase tracking-wider font-semibold cursor-pointer disabled:opacity-40 hover:bg-red-700 transition-colors"
               >
                 {isDeletingAccount ? 'Deleting...' : (isAmharic ? 'መለያ ሰርዝ' : 'Delete Account')}

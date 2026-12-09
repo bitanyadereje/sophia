@@ -10,9 +10,20 @@ export interface ProfileContributionStats {
   privateNotesCount: number;
 }
 
-export const loadProfile = async (
-  userId: string
-): Promise<Pick<UserProfile, 'id' | 'role' | 'name' | 'avatar'>> => {
+export type ProfileWithUsername = Pick<UserProfile, 'id' | 'role' | 'name' | 'avatar'> & {
+  username?: string;
+};
+
+export type EditableProfileUpdate = Partial<Pick<UserProfile, 'name' | 'avatar'>> & {
+  username?: string;
+};
+
+const USERNAME_REGEX = /^[a-z0-9_]{3,30}$/;
+
+export const normalizeUsername = (input: string): string =>
+  input.trim().replace(/^@/, '').toLowerCase();
+
+export const loadProfile = async (userId: string): Promise<ProfileWithUsername> => {
   const { data, error } = await supabase
     .from('profiles')
     .select('id, name, username, avatar_url, role')
@@ -25,6 +36,7 @@ export const loadProfile = async (
       id: data.id,
       role: data.role || undefined,
       name: data.name || data.username || 'Reader',
+      username: data.username || undefined,
       avatar: data.avatar_url || '',
     };
   }
@@ -39,30 +51,53 @@ export const loadProfile = async (
 
 export const updateProfile = async (
   userId: string,
-  updated: Partial<UserProfile>
+  updated: EditableProfileUpdate,
 ): Promise<void> => {
   const payload: Record<string, unknown> = {};
   if (updated.name !== undefined) payload.name = updated.name.trim();
   if (updated.avatar !== undefined) payload.avatar_url = updated.avatar;
 
+  let cleanUsername: string | undefined;
+  if (updated.username !== undefined) {
+    cleanUsername = normalizeUsername(updated.username);
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      throw new Error(
+        'Username must be 3–30 characters using lowercase letters, numbers, or underscores.',
+      );
+    }
+
+    const { data: existing, error: lookupError } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', cleanUsername)
+      .neq('id', userId)
+      .maybeSingle();
+
+    if (lookupError) throw lookupError;
+    if (existing) {
+      throw new Error(`@${cleanUsername} is already taken.`);
+    }
+
+    payload.username = cleanUsername;
+  }
+
   if (Object.keys(payload).length === 0) return;
 
-  const { error } = await supabase
-    .from('profiles')
-    .update(payload)
-    .eq('id', userId);
+  const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
 
-  if (error) throw error;
+  if (error) {
+    if (error.code === '23505' && cleanUsername) {
+      throw new Error(`@${cleanUsername} is already taken.`);
+    }
+    throw error;
+  }
 };
 
 export const uploadAvatar = async (userId: string, file: File): Promise<string> => {
   const extension = file.name.split('.').pop();
   const path = `${userId}-${Date.now()}.${extension}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from('avatars')
-    .upload(path, file);
-
+  const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file);
   if (uploadError) throw uploadError;
 
   const {
@@ -83,7 +118,7 @@ export const uploadAvatar = async (userId: string, file: File): Promise<string> 
  * derived from existing tables for the Profile contribution strip.
  */
 export const loadProfileContributions = async (
-  userId: string
+  userId: string,
 ): Promise<ProfileContributionStats> => {
   const [
     authRes,
@@ -107,7 +142,7 @@ export const loadProfileContributions = async (
     supabase
       .from('discussion_posts')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId),
+      .eq('author_id', userId),
     supabase
       .from('reading_paths')
       .select('id', { count: 'exact', head: true })
@@ -136,7 +171,7 @@ export const loadProfileContributions = async (
 
 export const exportUserMarginaliaMarkdown = async (
   userId: string,
-  readerName: string
+  readerName: string,
 ): Promise<string | null> => {
   const { data, error } = await supabase
     .from('notes')

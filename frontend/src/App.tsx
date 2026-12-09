@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, matchPath } from 'react-router-dom';
-import { ScreenId, UserProfile, DialecticComment, Question, Review, ThemeMode } from './types';
+import { ScreenId, UserProfile, Review, ThemeMode } from './types';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { HomeFeedView } from './components/HomeFeedView';
@@ -13,7 +13,15 @@ import { SearchModal } from './components/SearchModal';
 import { BookDetailView, BookDiscussionsDirectory, findOrCreateBook, loadBooks } from './features/books';
 import { ColloquiumView, DiscussionsView } from './features/discussions';
 import { PathsView } from './features/reading-paths';
-import { ReviewsView, createReview, deleteReview, mapReviewMutationError, ReviewDetailView, updateReview } from './features/reviews';
+import {
+  ReviewsView,
+  createReview,
+  deleteReview,
+  loadReviewById,
+  mapReviewMutationError,
+  ReviewDetailView,
+  updateReview,
+} from './features/reviews';
 import { loadProfile, ProfileView, updateProfile, uploadAvatar } from './features/profile';
 import { SavedView } from './features/saved';
 import { NotesView } from './features/notes/components/NotesView';
@@ -24,9 +32,8 @@ import { AdminDashboard } from './features/admin';
 import { loadUserLibrary } from './features/library/library.service';
 import { loadActiveUserPath } from './features/reading-paths/path.service';
 
-// ============================================================
-// URL <-> screen mapping
-// ============================================================
+const THEME_STORAGE_KEY = 'sophia_theme';
+
 const SCREEN_PATHS: Partial<Record<ScreenId, string>> = {
   home: '/',
   library: '/library',
@@ -59,30 +66,32 @@ function parseLocation(pathname: string): { screen: ScreenId; id: string | null 
   return { screen: (entry?.[0] as ScreenId) ?? 'home', id: null };
 }
 
-// ============================================================
-// Empty defaults
-// ============================================================
+function getSavedTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as ThemeMode | null;
+    return saved || 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
 const INITIAL_USER: UserProfile = {
   id: '',
   name: '',
-  title: '',
-  location: '',
   memberSince: '',
   avatar: '',
   booksRead: 0,
   notesCount: 0,
   dayStreak: 0,
   goalTarget: 0,
-  topics: []
+  topics: [],
 };
-const INITIAL_COLLOQUIUM_COMMENTS: DialecticComment[] = [];
-const INITIAL_QUESTIONS: Question[] = [];
+
 const EMPTY_REVIEWS: Review[] = [];
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
 
-  // --- ROUTING (URL is the source of truth) ---
   const navigate = useNavigate();
   const location = useLocation();
   const { screen: currentScreen, id: routeId } = parseLocation(location.pathname);
@@ -94,12 +103,10 @@ export const App: React.FC = () => {
   const selectedReviewId = currentScreen === 'review-detail' ? routeId : null;
   const targetQuestionId = currentScreen === 'discussions' ? routeId : null;
 
-  // --- GLOBAL STATE (Auth, Theme) ---
-  const [theme, setTheme] = useState<ThemeMode>(INITIAL_USER.themePreference || 'dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
-  // --- GLOBAL UI STATE ---
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -111,10 +118,8 @@ export const App: React.FC = () => {
     setIsAuthOpen(true);
   };
 
-  // --- TARGETS (not part of the URL) ---
   const [targetReviewId, setTargetReviewId] = useState<string | null>(null);
 
-  // --- SERVER DATA VIA TANSTACK QUERY (Deduplicated & Cached) ---
   const { data: books = [] } = useQuery({
     queryKey: ['books'],
     queryFn: loadBooks,
@@ -132,6 +137,14 @@ export const App: React.FC = () => {
     enabled: Boolean(authUserId),
   });
 
+  const bookStatuses = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const entry of homeLibrary) {
+      map[String(entry.book_id)] = entry.status;
+    }
+    return map;
+  }, [homeLibrary]);
+
   const { data: activePath = null } = useQuery({
     queryKey: ['active-reading-path', authUserId, homeLibrary],
     queryFn: () => loadActiveUserPath(authUserId!, homeLibrary),
@@ -140,7 +153,7 @@ export const App: React.FC = () => {
 
   const detailReviewId = selectedReviewId || targetReviewId;
 
-  const { data: selectedReview } = useQuery({
+  const { data: selectedReview, isPending: isReviewPending } = useQuery({
     queryKey: ['review', detailReviewId],
     queryFn: async () => {
       const cachedFeed = queryClient.getQueryData<{ pages: Array<{ reviews: Review[] }> }>(['reviews-feed']);
@@ -148,14 +161,7 @@ export const App: React.FC = () => {
         .flatMap((page) => page.reviews)
         .find((r) => r.id === detailReviewId);
       if (fromCache) return fromCache;
-
-      const { data, error } = await supabase
-        .from('reviews')
-        .select('*')
-        .eq('id', detailReviewId!)
-        .single();
-      if (error) throw error;
-      return data as Review;
+      return loadReviewById(detailReviewId!);
     },
     enabled: currentScreen === 'review-detail' && Boolean(detailReviewId),
   });
@@ -167,21 +173,14 @@ export const App: React.FC = () => {
   const isAdmin = user.role === 'admin';
   const canCreateReadingPaths = Boolean(authUserId);
   const isGuestLanding = !isAdminRoute && !isAuthLoading && !authUserId && currentScreen === 'home';
-  // Admin gate must wait for both the session and the profile (role) before deciding.
   const isAdminAccessLoading = isAuthLoading || (Boolean(authUserId) && isProfilePending);
-  // Screens that only make sense for a signed-in user.
   const requiresAuth = ['library', 'notes', 'bookmarks', 'profile'].includes(currentScreen);
   const showAuthGate = !isAdminRoute && requiresAuth && !isAuthLoading && !authUserId;
 
   const selectedBook = books.find((b) => b.id === selectedBookId);
 
-  // --- FEATURE STATE ---
-  const [questions] = useState<Question[]>(INITIAL_QUESTIONS);
-  const [colloquiumComments, setColloquiumComments] = useState<DialecticComment[]>(INITIAL_COLLOQUIUM_COMMENTS);
-
   const showToast = (msg: string) => setToastMessage(msg);
 
-  // --- BROWSER SIDE EFFECTS (Auth listener, Theme DOM, Toast timer, Scroll) ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (error) console.error('Failed to load auth session:', error);
@@ -189,7 +188,9 @@ export const App: React.FC = () => {
       setIsAuthLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
       const userId = session?.user?.id ?? null;
       setAuthUserId(userId);
       setIsAuthLoading(false);
@@ -206,7 +207,6 @@ export const App: React.FC = () => {
     };
   }, [queryClient]);
 
-  // Scroll to top whenever the screen changes (replaces the per-handler scrollTo calls)
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [location.pathname]);
@@ -217,13 +217,18 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
   }, [theme]);
 
   const handleSetTheme = (newTheme: ThemeMode) => {
     setTheme(newTheme);
     if (authUserId) {
       queryClient.setQueryData(['profile', authUserId], (prev: UserProfile | undefined) =>
-        prev ? { ...prev, themePreference: newTheme } : prev
+        prev ? { ...prev, themePreference: newTheme } : prev,
       );
     }
   };
@@ -235,17 +240,11 @@ export const App: React.FC = () => {
     }
   }, [toastMessage]);
 
-  // --- NAVIGATION HANDLERS ---
-  // Go back to the real previous history entry, or home if the user landed here directly.
   const returnToPreviousScreen = () => {
     if (location.key !== 'default') navigate(-1);
     else navigate('/', { replace: true });
   };
 
-  // Detail screens (book-detail, path-detail, review-detail, seminar) are reached through
-  // the select handlers below, so they have no entry in SCREEN_PATHS and do nothing here.
-  // Set briefly when a specific discussion was just selected, so a follow-up
-  // onNavigate('discussions') call from a child doesn't send the user to the list.
   const pendingDiscussionRef = useRef<string | null>(null);
 
   const handleNavigate = (screen: ScreenId) => {
@@ -288,11 +287,10 @@ export const App: React.FC = () => {
     if (id) navigate(`/books/${id}/discussion`);
   };
 
-  // --- PROFILE HANDLERS ---
   const handleUpdateUser = async (updated: Partial<UserProfile>) => {
     if (!authUserId) return;
     queryClient.setQueryData(['profile', authUserId], (prev: UserProfile | undefined) =>
-      prev ? { ...prev, ...updated } : prev
+      prev ? { ...prev, ...updated } : prev,
     );
     try {
       await updateProfile(authUserId, updated);
@@ -309,7 +307,7 @@ export const App: React.FC = () => {
     try {
       const publicUrl = await uploadAvatar(authUserId, file);
       queryClient.setQueryData(['profile', authUserId], (prev: UserProfile | undefined) =>
-        prev ? { ...prev, avatar: publicUrl } : prev
+        prev ? { ...prev, avatar: publicUrl } : prev,
       );
       showToast('Profile picture updated!');
     } catch (error: any) {
@@ -319,7 +317,10 @@ export const App: React.FC = () => {
   };
 
   const handleAuthenticated = async () => {
-    const { data: { user: authUser }, error } = await supabase.auth.getUser();
+    const {
+      data: { user: authUser },
+      error,
+    } = await supabase.auth.getUser();
     if (error) return console.error('Failed to get authenticated user:', error);
     if (authUser) {
       setAuthUserId(authUser.id);
@@ -336,8 +337,13 @@ export const App: React.FC = () => {
     showToast('Signed out');
   };
 
-  // --- BOOK HANDLERS ---
-  const handleCreateBook = async (input: { title: string; author: string; language: string; page_count: number; coverFile?: File | null }): Promise<{ ok: boolean; bookId?: string; error?: string }> => {
+  const handleCreateBook = async (input: {
+    title: string;
+    author: string;
+    language: string;
+    page_count: number;
+    coverFile?: File | null;
+  }): Promise<{ ok: boolean; bookId?: string; error?: string }> => {
     if (!authUserId) return { ok: false, error: 'You must be signed in to add a new book.' };
     try {
       const book = await findOrCreateBook(input, authUserId);
@@ -349,7 +355,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // --- REVIEW HANDLERS ---
   const handleAddReview = async (data: any): Promise<any> => {
     if (!authUserId) return { ok: false, error: 'You must be signed in to publish a review.' };
 
@@ -374,12 +379,10 @@ export const App: React.FC = () => {
         rating: data.rating,
         quote: data.quote || null,
         status: data.status ?? 'published',
-        tags: data.tags ?? [],
       });
 
       await queryClient.invalidateQueries({ queryKey: ['reviews-feed'] });
       await queryClient.invalidateQueries({ queryKey: ['reviews'] });
-      await queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : mapReviewMutationError(error) };
@@ -393,7 +396,6 @@ export const App: React.FC = () => {
       await queryClient.invalidateQueries({ queryKey: ['reviews-feed'] });
       await queryClient.invalidateQueries({ queryKey: ['review', id] });
       await queryClient.invalidateQueries({ queryKey: ['reviews'] });
-      await queryClient.invalidateQueries({ queryKey: ['content-tag-catalog'] });
       return { ok: true };
     } catch (error) {
       return { ok: false, error: mapReviewMutationError(error) };
@@ -413,7 +415,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Shown for /books/:id URLs whose book is missing (still loading, or a bad link)
   const renderBookMissing = () =>
     books.length === 0 ? (
       <div className="p-8 text-center text-theme-body">Loading…</div>
@@ -428,8 +429,6 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-theme-app text-theme-body relative flex flex-col font-sans antialiased selection:bg-theme-accent-light selection:text-theme-accent transition-colors duration-200">
-
-      {/* TOAST */}
       {toastMessage && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 bg-theme-main text-theme-surface text-xs font-label-md rounded-full shadow-lg border border-theme-subtle/40 flex items-center gap-2 animate-fade-in pointer-events-none">
           <span className="w-2 h-2 rounded-full bg-theme-accent"></span>
@@ -451,7 +450,6 @@ export const App: React.FC = () => {
       )}
 
       <main className={`flex-1 flex flex-col ${currentScreen === 'home' ? '' : 'page-typography'}`}>
-
         {isAdminRoute ? (
           <AdminDashboard
             userId={authUserId}
@@ -461,226 +459,242 @@ export const App: React.FC = () => {
             onExit={leaveAdmin}
             onShowToast={showToast}
           />
-        ) : <>
-        {currentScreen === 'home' && !isAuthLoading && (
-          isGuestLanding ? (
-            <LandingView
-              books={books}
-              onNavigate={handleNavigate}
-              onOpenAuth={openAuth}
-              onNavigateToDiscussion={handleNavigateToDiscussion}
-              onNavigateToReview={handleNavigateToReview}
-              onSelectBook={handleSelectBook}
-            />
-          ) : (
-            <HomeFeedView
-              user={user}
-              userId={authUserId}
-              books={books}
-              onUpdateUser={handleUpdateUser}
-              onNavigate={handleNavigate}
-              onSelectBook={handleSelectBook}
-              onOpenSeminar={handleOpenSeminar}
-              onShowToast={showToast}
-              onNavigateToDiscussion={handleNavigateToDiscussion}
-              onNavigateToReview={handleNavigateToReview}
-              activePath={activePath}
-            />
-          )
-        )}
+        ) : (
+          <>
+            {currentScreen === 'home' && !isAuthLoading && (
+              isGuestLanding ? (
+                <LandingView
+                  books={books}
+                  onNavigate={handleNavigate}
+                  onOpenAuth={openAuth}
+                  onNavigateToDiscussion={handleNavigateToDiscussion}
+                  onNavigateToReview={handleNavigateToReview}
+                  onSelectBook={handleSelectBook}
+                />
+              ) : (
+                <HomeFeedView
+                  user={user}
+                  userId={authUserId}
+                  books={books}
+                  onUpdateUser={handleUpdateUser}
+                  onNavigate={handleNavigate}
+                  onSelectBook={handleSelectBook}
+                  onOpenSeminar={handleOpenSeminar}
+                  onShowToast={showToast}
+                  onNavigateToDiscussion={handleNavigateToDiscussion}
+                  onNavigateToReview={handleNavigateToReview}
+                  activePath={activePath}
+                />
+              )
+            )}
 
-        {showAuthGate && (
-          <SignInPrompt onSignIn={() => openAuth('signin')} onSignUp={() => openAuth('signup')} />
-        )}
+            {showAuthGate && (
+              <SignInPrompt onSignIn={() => openAuth('signin')} onSignUp={() => openAuth('signup')} />
+            )}
 
-        {currentScreen === 'library' && !!authUserId && (
-          <SavedView
-            books={books} initialTab="library" userId={authUserId}
-            onSelectBook={handleSelectBook}
-            onSelectDiscussion={handleSelectDiscussion}
-            onSelectReview={handleSelectReview}
-            onSelectPath={handleSelectPath}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-          />
-        )}
+            {currentScreen === 'library' && !!authUserId && (
+              <SavedView
+                books={books}
+                initialTab="library"
+                userId={authUserId}
+                onSelectBook={handleSelectBook}
+                onSelectDiscussion={handleSelectDiscussion}
+                onSelectReview={handleSelectReview}
+                onSelectPath={handleSelectPath}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+              />
+            )}
 
-        {currentScreen === 'discussions' && (
-          <DiscussionsView
-            currentUser={user}
-            targetQuestionId={targetQuestionId}
-            onClearTargetQuestion={() => {
-              if (targetQuestionId) navigate('/discussions');
-            }}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-          />
-        )}
+            {currentScreen === 'discussions' && (
+              <DiscussionsView
+                currentUser={user}
+                targetQuestionId={targetQuestionId}
+                onClearTargetQuestion={() => {
+                  if (targetQuestionId) navigate('/discussions');
+                }}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+              />
+            )}
 
-        {currentScreen === 'colloquium' && (
-          <BookDiscussionsDirectory
-            books={books}
-            onSelectBook={handleSelectBook}
-            onOpenSeminar={handleOpenSeminar}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-          />
-        )}
+            {currentScreen === 'colloquium' && (
+              <BookDiscussionsDirectory
+                books={books}
+                onSelectBook={handleSelectBook}
+                onOpenSeminar={handleOpenSeminar}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+              />
+            )}
 
-        {currentScreen === 'book-detail' && (
-          selectedBook ? (
-            <BookDetailView
-              book={selectedBook}
-              questions={questions} reviews={EMPTY_REVIEWS} currentUser={user}
-              onAddReview={handleAddReview}
-              onAddReply={() => {}}
-              onNavigate={handleNavigate}
-              onBack={returnToPreviousScreen}
-              onOpenSeminar={handleOpenSeminar}
-              onShowToast={showToast}
-            />
-          ) : renderBookMissing()
-        )}
+            {currentScreen === 'book-detail' &&
+              (selectedBook ? (
+                <BookDetailView
+                  book={selectedBook}
+                  currentUser={user}
+                  onAddReview={handleAddReview}
+                  onNavigate={handleNavigate}
+                  onBack={returnToPreviousScreen}
+                  onOpenSeminar={handleOpenSeminar}
+                  onShowToast={showToast}
+                />
+              ) : (
+                renderBookMissing()
+              ))}
 
-        {currentScreen === 'seminar' && (
-          selectedBook ? (
-            <ColloquiumView
-              book={selectedBook}
-              currentUser={user}
-              comments={colloquiumComments}
-              onAddComment={(c) => setColloquiumComments((prev) => [...prev, c])}
-              onBack={returnToPreviousScreen}
-              onNavigate={handleNavigate}
-              onShowToast={showToast}
-            />
-          ) : renderBookMissing()
-        )}
+            {currentScreen === 'seminar' &&
+              (selectedBook ? (
+                <ColloquiumView
+                  book={selectedBook}
+                  currentUser={user}
+                  onBack={returnToPreviousScreen}
+                  onNavigate={handleNavigate}
+                  onShowToast={showToast}
+                />
+              ) : (
+                renderBookMissing()
+              ))}
 
-        {currentScreen === 'paths' && (
-          <PathsView
-            isDetailView={false}
-            selectedPathId={selectedPathId}
-            onSelectPath={handleSelectPath}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-            userId={authUserId || ''}
-            canCreatePaths={canCreateReadingPaths || false}
-            onSelectBook={handleSelectBook}
-            books={books}
-            isAdmin={isAdmin}
-            onCreateBook={handleCreateBook}
-          />
-        )}
+            {currentScreen === 'paths' && (
+              <PathsView
+                isDetailView={false}
+                selectedPathId={selectedPathId}
+                onSelectPath={handleSelectPath}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+                userId={authUserId || ''}
+                canCreatePaths={canCreateReadingPaths || false}
+                onSelectBook={handleSelectBook}
+                books={books}
+                isAdmin={isAdmin}
+                bookStatuses={bookStatuses}
+                onCreateBook={handleCreateBook}
+              />
+            )}
 
-        {currentScreen === 'path-detail' && (
-          <PathsView
-            isDetailView={true}
-            selectedPathId={selectedPathId}
-            onSelectPath={handleSelectPath}
-            onNavigate={handleNavigate}
-            onBack={returnToPreviousScreen}
-            onShowToast={showToast}
-            userId={authUserId || ''}
-            canCreatePaths={canCreateReadingPaths || false}
-            onSelectBook={handleSelectBook}
-            books={books}
-            isAdmin={isAdmin}
-            onCreateBook={handleCreateBook}
-          />
-        )}
+            {currentScreen === 'path-detail' && (
+              <PathsView
+                isDetailView={true}
+                selectedPathId={selectedPathId}
+                onSelectPath={handleSelectPath}
+                onNavigate={handleNavigate}
+                onBack={returnToPreviousScreen}
+                onShowToast={showToast}
+                userId={authUserId || ''}
+                canCreatePaths={canCreateReadingPaths || false}
+                onSelectBook={handleSelectBook}
+                books={books}
+                isAdmin={isAdmin}
+                bookStatuses={bookStatuses}
+                onCreateBook={handleCreateBook}
+              />
+            )}
 
-        {currentScreen === 'reviews' && (
-          <ReviewsView
-            reviews={EMPTY_REVIEWS}
-            books={books}
-            currentUser={user}
-            authUserId={authUserId}
-            targetReviewId={targetReviewId}
-            onClearTargetReview={() => setTargetReviewId(null)}
-            onAddReview={handleAddReview}
-            onUpdateReview={handleUpdateReview}
-            onDeleteReview={handleDeleteReview}
-            onSelectBook={handleSelectBook}
-            onSelectReview={handleSelectReview}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-            loadMarginalia={async (bookId) => {
-              if (!authUserId || !bookId) return [];
-              try {
-                const notes = await loadNotes(authUserId, bookId);
-                return notes
-                  .filter((note) => note.content?.trim())
-                  .map((note) => ({
-                    id: note.id,
-                    text: note.content,
-                    quote: note.content,
-                    citation: note.title || undefined,
-                  }));
-              } catch (error) {
-                console.error('Failed to load marginalia for review composer:', error);
-                return [];
-              }
-            }}
-          />
-        )}
+            {currentScreen === 'reviews' && (
+              <ReviewsView
+                reviews={EMPTY_REVIEWS}
+                books={books}
+                currentUser={user}
+                authUserId={authUserId}
+                targetReviewId={targetReviewId}
+                onClearTargetReview={() => setTargetReviewId(null)}
+                onAddReview={handleAddReview}
+                onUpdateReview={handleUpdateReview}
+                onDeleteReview={handleDeleteReview}
+                onSelectBook={handleSelectBook}
+                onSelectReview={handleSelectReview}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+                loadMarginalia={async (bookId) => {
+                  if (!authUserId || !bookId) return [];
+                  try {
+                    const notes = await loadNotes(authUserId, bookId);
+                    return notes
+                      .filter((note) => note.content?.trim())
+                      .map((note) => ({
+                        id: note.id,
+                        text: note.content,
+                        quote: note.content,
+                        citation: note.title || undefined,
+                      }));
+                  } catch (error) {
+                    console.error('Failed to load marginalia for review composer:', error);
+                    return [];
+                  }
+                }}
+              />
+            )}
 
-        {currentScreen === 'review-detail' && selectedReview && (
-          <ReviewDetailView
-            review={selectedReview}
-            currentUser={user}
-            book={books.find((b) => b.id === selectedReview.book_id)}
-            onBack={returnToPreviousScreen}
-            onNavigate={handleNavigate}
-            onSelectBook={handleSelectBook}
-            onShowToast={showToast}
-          />
-        )}
+            {currentScreen === 'review-detail' &&
+              (selectedReview ? (
+                <ReviewDetailView
+                  review={selectedReview}
+                  currentUser={user}
+                  book={books.find((b) => b.id === selectedReview.book_id)}
+                  onBack={returnToPreviousScreen}
+                  onNavigate={handleNavigate}
+                  onSelectBook={handleSelectBook}
+                  onShowToast={showToast}
+                />
+              ) : isReviewPending ? (
+                <div className="p-8 text-center text-theme-body">Loading…</div>
+              ) : (
+                <div className="p-8 text-center text-theme-body">
+                  <p className="mb-4">We couldn't find that review.</p>
+                  <button className="underline" onClick={() => navigate('/reviews', { replace: true })}>
+                    Back to reviews
+                  </button>
+                </div>
+              ))}
 
-        {currentScreen === 'notes' && !!authUserId && (
-          <NotesView userId={authUserId} books={books} onShowToast={showToast} />
-        )}
+            {currentScreen === 'notes' && !!authUserId && (
+              <NotesView userId={authUserId} books={books} onShowToast={showToast} />
+            )}
 
-        {currentScreen === 'bookmarks' && !!authUserId && (
-          <SavedView
-            books={books} initialTab="bookmarks" userId={authUserId}
-            onSelectBook={handleSelectBook}
-            onSelectDiscussion={handleSelectDiscussion}
-            onSelectReview={handleSelectReview}
-            onSelectPath={handleSelectPath}
-            onNavigate={handleNavigate}
-            onShowToast={showToast}
-          />
-        )}
+            {currentScreen === 'bookmarks' && !!authUserId && (
+              <SavedView
+                books={books}
+                initialTab="bookmarks"
+                userId={authUserId}
+                onSelectBook={handleSelectBook}
+                onSelectDiscussion={handleSelectDiscussion}
+                onSelectReview={handleSelectReview}
+                onSelectPath={handleSelectPath}
+                onNavigate={handleNavigate}
+                onShowToast={showToast}
+              />
+            )}
 
-        {currentScreen === 'profile' && !!authUserId && (
-          <ProfileView
-            user={user}
-            onUpdateUser={handleUpdateUser}
-            onAvatarUpload={handleAvatarUpload}
-            onNavigate={handleNavigate}
-            onSignOut={handleSignOut}
-            onShowToast={showToast}
-            theme={theme}
-            onSetTheme={handleSetTheme}
-          />
+            {currentScreen === 'profile' && !!authUserId && (
+              <ProfileView
+                user={user}
+                onUpdateUser={handleUpdateUser}
+                onAvatarUpload={handleAvatarUpload}
+                onNavigate={handleNavigate}
+                onSignOut={handleSignOut}
+                onShowToast={showToast}
+                theme={theme}
+                onSetTheme={handleSetTheme}
+              />
+            )}
+          </>
         )}
-        </>}
       </main>
 
       {!isAdminRoute && !isGuestLanding && (
-        <BottomNav
-          currentScreen={currentScreen}
-          onNavigate={handleNavigate}
-          theme={theme}
-        />
+        <BottomNav currentScreen={currentScreen} onNavigate={handleNavigate} theme={theme} />
       )}
 
       {!isAdminRoute && (
         <SearchModal
           isOpen={isSearchOpen}
           onClose={() => setIsSearchOpen(false)}
-          books={books} questions={questions} authUserId={authUserId}
+          books={books}
+          authUserId={authUserId}
           onNavigate={handleNavigate}
+          onSelectBook={handleSelectBook}
+          onSelectPath={(pathId) => handleSelectPath(pathId)}
         />
       )}
 

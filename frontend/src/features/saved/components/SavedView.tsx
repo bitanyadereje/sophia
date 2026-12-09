@@ -4,6 +4,7 @@ import { Book, ScreenId } from '../../../types';
 import { useLanguage } from '../../../context/LanguageContext';
 import { NotesView } from '../../notes/components/NotesView';
 import { loadNotes } from '../../notes/notes.service';
+import { loadUserLibrary } from '../../library/library.service';
 import { LibraryView } from '../../library';
 import { useBookmarks, useSavedItems } from '../useBookmarks';
 
@@ -28,7 +29,7 @@ export const SavedView: React.FC<SavedViewProps> = ({
   onSelectReview,
   onSelectPath,
   onNavigate,
-  onShowToast
+  onShowToast,
 }) => {
   const { t, isAmharic } = useLanguage();
 
@@ -40,6 +41,11 @@ export const SavedView: React.FC<SavedViewProps> = ({
   const { data: notes = [] } = useQuery({
     queryKey: ['notes', 'all', userId],
     queryFn: () => loadNotes(userId!),
+    enabled: Boolean(userId),
+  });
+  const { data: userLibrary = [] } = useQuery({
+    queryKey: ['library', userId],
+    queryFn: () => loadUserLibrary(userId!),
     enabled: Boolean(userId),
   });
 
@@ -66,11 +72,9 @@ export const SavedView: React.FC<SavedViewProps> = ({
                 {t('saved.subtitle', 'Your private bookmarks, book citations, and reading notes')}
               </p>
             </div>
-
           </div>
         </header>
 
-        {/* TABS */}
         <div className="mb-2">
           <div className="flex items-center justify-between border-b border-theme">
             <nav role="tablist" aria-label="Saved Collections" className="flex items-center gap-6 sm:gap-8 lg:gap-10">
@@ -154,7 +158,7 @@ export const SavedView: React.FC<SavedViewProps> = ({
                       : 'bg-theme-subtle text-theme-muted'
                   }`}
                 >
-                  {books.length}
+                  {userLibrary.length}
                 </span>
                 {activeTab === 'library' && (
                   <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-theme-accent" />
@@ -164,7 +168,6 @@ export const SavedView: React.FC<SavedViewProps> = ({
           </div>
         </div>
 
-        {/* VIEW A: BOOKMARKS */}
         {activeTab === 'bookmarks' && (
           <section id="bookmarks-view-content" aria-label="Saved Bookmarks" className="space-y-6">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 text-xs">
@@ -202,52 +205,68 @@ export const SavedView: React.FC<SavedViewProps> = ({
                 {filteredBookmarks.map(({ kind, item }) => {
                   const title = String(item.title || (kind === 'post' ? 'Discussion' : kind === 'review' ? 'Review' : 'Reading path'));
                   const body = String(item.content || item.body || item.description || '');
-                  const author = String(item.author || item.author_name || item.username || '');
+                  const author = String(item.author || item.author_name || item.username || '').trim();
                   const remove = kind === 'post' ? postBookmarks.toggle : kind === 'review' ? reviewBookmarks.toggle : pathBookmarks.toggle;
                   const open = () => {
-                    if (kind === 'post') { onSelectDiscussion?.(String(item.id)); onNavigate('discussions'); }
-                    if (kind === 'review') { onSelectReview?.(String(item.id)); onNavigate('review-detail'); }
-                    if (kind === 'path') { onSelectPath?.(String(item.id)); onNavigate('path-detail'); }
+                    if (kind === 'post') {
+                      onSelectDiscussion?.(String(item.id));
+                      onNavigate('discussions');
+                    }
+                    if (kind === 'review') {
+                      onSelectReview?.(String(item.id));
+                      onNavigate('review-detail');
+                    }
+                    if (kind === 'path') {
+                      onSelectPath?.(String(item.id));
+                      onNavigate('path-detail');
+                    }
                   };
                   return (
-                  <article
-                    key={`${kind}-${item.id}`}
-                    onClick={open}
-                    className="bg-theme-surface rounded-xl border border-theme-subtle p-3.5 sm:p-4 shadow-2xs hover:border-theme-accent/70 transition-all group cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="material-symbols-outlined text-[18px] lg:text-[22px] text-[#b89e6c] dark:text-[#dfba4f] shrink-0">
-                          bookmark
-                        </span>
-                        <h3 className="font-serif font-bold text-sm sm:text-base lg:text-lg xl:text-xl text-theme-main leading-snug truncate">
-                          {title}
-                        </h3>
-                        <span className="text-xs text-theme-muted/50 shrink-0">•</span>
-                        <span className="text-xs sm:text-[13px] lg:text-sm xl:text-[15px] text-theme-body font-serif font-medium truncate">
-                          {author}
+                    <article
+                      key={`${kind}-${item.id}`}
+                      onClick={open}
+                      className="bg-theme-surface rounded-xl border border-theme-subtle p-3.5 sm:p-4 shadow-2xs hover:border-theme-accent/70 transition-all group cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="material-symbols-outlined text-[18px] lg:text-[22px] text-[#b89e6c] dark:text-[#dfba4f] shrink-0">
+                            bookmark
+                          </span>
+                          <h3 className="font-serif font-bold text-sm sm:text-base lg:text-lg xl:text-xl text-theme-main leading-snug truncate">
+                            {title}
+                          </h3>
+                          {author && (
+                            <>
+                              <span className="text-xs text-theme-muted/50 shrink-0">•</span>
+                              <span className="text-xs sm:text-[13px] lg:text-sm xl:text-[15px] text-theme-body font-serif font-medium truncate">
+                                {author}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <span className="text-[10px] lg:text-xs font-sans font-semibold uppercase tracking-wider px-2 lg:px-2.5 py-0.5 rounded bg-theme-subtle border border-theme-subtle text-theme-muted shrink-0">
+                          {kind === 'post' ? (isAmharic ? 'ውይይት' : 'Discussion') : kind === 'review' ? (isAmharic ? 'ዳሰሳ' : 'Review') : (isAmharic ? 'እቅድ' : 'Path')}
                         </span>
                       </div>
 
-                      <span className="text-[10px] lg:text-xs font-sans font-semibold uppercase tracking-wider px-2 lg:px-2.5 py-0.5 rounded bg-theme-subtle border border-theme-subtle text-theme-muted shrink-0">
-                        {kind === 'post' ? (isAmharic ? 'ውይይት' : 'Discussion') : kind === 'review' ? (isAmharic ? 'ዳሰሳ' : 'Review') : (isAmharic ? 'እቅድ' : 'Path')}
-                      </span>
-                    </div>
+                      {body && <p className="mt-2.5 pl-[26px] font-serif text-sm text-theme-body leading-relaxed line-clamp-3">{body}</p>}
 
-                    {body && <p className="mt-2.5 pl-[26px] font-serif text-sm text-theme-body leading-relaxed line-clamp-3">{body}</p>}
-
-                    <div className="flex items-center justify-end gap-1 mt-1.5 lg:mt-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={(event) => { event.stopPropagation(); remove(String(item.id)); }}
-                        className="p-1 lg:p-1.5 rounded text-theme-gold hover:text-theme-main transition-colors cursor-pointer"
-                        title="Remove Bookmark"
-                        aria-label="Remove Bookmark"
-                      >
-                        <span className="material-symbols-outlined text-[16px] leading-none" style={{ fontVariationSettings: "'FILL' 1" }}>bookmark</span>
-                      </button>
-                    </div>
-                  </article>
+                      <div className="flex items-center justify-end gap-1 mt-1.5 lg:mt-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            remove(String(item.id));
+                          }}
+                          className="p-1 lg:p-1.5 rounded text-theme-gold hover:text-theme-main transition-colors cursor-pointer"
+                          title="Remove Bookmark"
+                          aria-label="Remove Bookmark"
+                        >
+                          <span className="material-symbols-outlined text-[16px] leading-none" style={{ fontVariationSettings: "'FILL' 1" }}>bookmark</span>
+                        </button>
+                      </div>
+                    </article>
                   );
                 })}
               </div>
@@ -255,10 +274,8 @@ export const SavedView: React.FC<SavedViewProps> = ({
           </section>
         )}
 
-        {/* VIEW B: NOTES */}
         {activeTab === 'notes' && <NotesView userId={userId} books={books} onShowToast={onShowToast} compact />}
 
-        {/* VIEW C: LIBRARY */}
         {activeTab === 'library' && (
           <LibraryView userId={userId} books={books} onSelectBook={onSelectBook} onShowToast={onShowToast} />
         )}

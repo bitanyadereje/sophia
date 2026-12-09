@@ -2,7 +2,8 @@ import { supabase } from '../../lib/supabase';
 import { Book, Difficulty, ReadingPath, ReadingPathBook } from '../../types';
 
 export type ReadingPathBookWithDetails = ReadingPathBook & {
-  book: Pick<Book, 'id' | 'title' | 'cover_url' | 'author_name' | 'page_count'>
+  book:
+    | Pick<Book, 'id' | 'title' | 'cover_url' | 'author_name' | 'page_count'>
     | Pick<Book, 'id' | 'title' | 'cover_url' | 'author_name' | 'page_count'>[]
     | null;
 };
@@ -35,7 +36,9 @@ export const loadMyReadingPaths = async (userId: string): Promise<ReadingPath[]>
 export const loadReadingPathBooks = async (pathId: string): Promise<ReadingPathBookWithDetails[]> => {
   const { data, error } = await supabase
     .from('reading_path_books')
-    .select('reading_path_id, book_id, position, note, book:books(id, title, cover_url, author_name, page_count)')
+    .select(
+      'reading_path_id, book_id, position, note, book:books(id, title, cover_url, author_name, page_count)',
+    )
     .eq('reading_path_id', pathId)
     .order('position', { ascending: true });
   if (error) throw error;
@@ -77,6 +80,13 @@ export const updateReadingPath = async (
   input: Pick<ReadingPath, 'title' | 'description' | 'topic' | 'difficulty'>,
   stops: NewPathStopInput[],
 ): Promise<ReadingPath> => {
+  const { data: previousStops, error: snapshotError } = await supabase
+    .from('reading_path_books')
+    .select('book_id, position, note')
+    .eq('reading_path_id', pathId)
+    .order('position', { ascending: true });
+  if (snapshotError) throw snapshotError;
+
   const { data, error } = await supabase
     .from('reading_paths')
     .update({
@@ -84,7 +94,6 @@ export const updateReadingPath = async (
       description: input.description?.trim() || null,
       topic: input.topic.trim(),
       difficulty: input.difficulty,
-      // A corrected rejected submission returns to the moderation queue.
       status: 'pending',
       reviewed_by: null,
       reviewed_at: null,
@@ -101,7 +110,22 @@ export const updateReadingPath = async (
     .eq('reading_path_id', pathId);
   if (removeError) throw removeError;
 
-  await addBooksToPath(pathId, stops);
+  try {
+    await addBooksToPath(pathId, stops);
+  } catch (insertError) {
+    if (previousStops && previousStops.length > 0) {
+      await supabase.from('reading_path_books').insert(
+        previousStops.map((row) => ({
+          reading_path_id: pathId,
+          book_id: row.book_id,
+          position: row.position,
+          note: row.note,
+        })),
+      );
+    }
+    throw insertError;
+  }
+
   return data as ReadingPath;
 };
 
@@ -136,19 +160,13 @@ export const loadActiveUserPath = async (
   if (!targetPathId) return null;
 
   const [{ data: pathMeta, error: pathError }, pathBooks] = await Promise.all([
-    supabase
-      .from('reading_paths')
-      .select('id, title')
-      .eq('id', targetPathId)
-      .maybeSingle(),
+    supabase.from('reading_paths').select('id, title').eq('id', targetPathId).maybeSingle(),
     loadReadingPathBooks(targetPathId),
   ]);
 
   if (pathError || !pathMeta || pathBooks.length === 0) return null;
 
-  const statusByBookId = new Map(
-    libraryEntries.map((entry) => [entry.book_id, entry.status]),
-  );
+  const statusByBookId = new Map(libraryEntries.map((entry) => [entry.book_id, entry.status]));
 
   let foundCurrent = false;
   const steps: ActivePathSummary['steps'] = [];

@@ -23,51 +23,17 @@ export interface PostLikeData {
 const discussionWithAuthor =
   '*, author:profiles!discussion_posts_author_id_fkey(name, username, avatar_url)';
 
-export const getOrCreateBookSeminarPostId = async (
-  book: { id: string; title: string; author_name: string; description?: string },
-  userId?: string,
-): Promise<string | null> => {
+export const getBookSeminarPostId = async (bookId: string): Promise<string | null> => {
   const { data: existing, error: fetchError } = await supabase
     .from('discussion_posts')
     .select('id')
-    .eq('book_id', book.id)
+    .eq('book_id', bookId)
     .is('parent_id', null)
+    .is('deleted_at', null)
     .maybeSingle();
 
   if (fetchError) throw fetchError;
-  if (existing?.id) return existing.id;
-
-  if (!userId) return null;
-
-  const { data: created, error: insertError } = await supabase
-    .from('discussion_posts')
-    .insert({
-      author_id: userId,
-      book_id: book.id,
-      parent_id: null,
-      title: `Discussion: ${book.title}`,
-      content:
-        book.description ||
-        `Book seminar discussion for ${book.title} by ${book.author_name}.`,
-    })
-    .select('id')
-    .single();
-
-  if (insertError) {
-    if (insertError.code === '23505') {
-      const { data: retry, error: retryError } = await supabase
-        .from('discussion_posts')
-        .select('id')
-        .eq('book_id', book.id)
-        .is('parent_id', null)
-        .single();
-      if (retryError) throw retryError;
-      return retry.id;
-    }
-    throw insertError;
-  }
-
-  return created.id;
+  return existing?.id ?? null;
 };
 
 export const loadThreadRepliesWithAuthors = async (
@@ -79,7 +45,9 @@ export const loadThreadRepliesWithAuthors = async (
   });
   if (error) throw error;
 
-  const rows = (replies ?? []) as DiscussionPost[];
+  const rows = ((replies ?? []) as DiscussionPost[]).filter(
+    (reply) => !reply.is_moderated && !reply.deleted_at,
+  );
   if (!rows.length) return [];
 
   const replyIds = rows.map((reply) => reply.id);
@@ -136,6 +104,8 @@ export const loadAllReplies = async (): Promise<DiscussionPostWithAuthor[]> => {
     .from('discussion_posts')
     .select(discussionWithAuthor)
     .not('parent_id', 'is', null)
+    .is('deleted_at', null)
+    .eq('is_moderated', false)
     .order('created_at', { ascending: true });
   if (error) throw error;
   return (data ?? []) as DiscussionPostWithAuthor[];
@@ -178,8 +148,8 @@ export const loadDiscussionsWithAuthors = async (): Promise<DiscussionPostWithAu
     .from('discussion_posts')
     .select(discussionWithAuthor)
     .is('parent_id', null)
-    .is('book_id', null)
     .is('deleted_at', null)
+    .eq('is_moderated', false)
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data ?? []) as DiscussionPostWithAuthor[];
@@ -193,8 +163,8 @@ export const loadDiscussionPage = async (
     .from('discussion_posts')
     .select(discussionWithAuthor)
     .is('parent_id', null)
-    .is('book_id', null)
     .is('deleted_at', null)
+    .eq('is_moderated', false)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(DISCUSSION_PAGE_SIZE);
@@ -220,6 +190,7 @@ export const loadExistingDiscussionCustomTags = async (): Promise<string[]> => {
     .select('custom_tags')
     .is('parent_id', null)
     .is('deleted_at', null)
+    .eq('is_moderated', false)
     .not('custom_tags', 'is', null)
     .limit(1000);
   if (error) throw error;
@@ -238,6 +209,8 @@ export const loadDiscussionReplies = async (
     .from('discussion_posts')
     .select(discussionWithAuthor)
     .eq('parent_id', threadId)
+    .is('deleted_at', null)
+    .eq('is_moderated', false)
     .order('created_at', { ascending: true });
   if (error) throw error;
   return (data ?? []) as DiscussionPostWithAuthor[];

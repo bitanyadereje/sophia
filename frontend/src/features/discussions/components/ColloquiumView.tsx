@@ -5,25 +5,22 @@ import { useLanguage } from '../../../context/LanguageContext';
 import {
   createReply,
   deleteDiscussionReply,
-  getOrCreateBookSeminarPostId,
-  loadCurrentUserPostLikes,
+  getBookSeminarPostId,
   loadThreadRepliesWithAuthors,
   toggleReplyLike,
   updateDiscussionReply,
 } from '../services/discussion.service';
 
 interface ColloquiumViewProps {
-  book?: Book;
+  book: Book;
   seminarPostId?: string | null;
-  currentUser?: UserProfile;
-  comments: DialecticComment[];
-  onAddComment: (comment: DialecticComment) => void;
-  onBack?: () => void;
+  currentUser: UserProfile;
+  comments?: DialecticComment[];
+  onAddComment?: (comment: DialecticComment) => void;
+  onBack: () => void;
   onNavigate: (screen: ScreenId) => void;
   onShowToast: (msg: string) => void;
 }
-
-const EMPTY_LIKED_IDS = new Set<string>();
 
 const formatEditorialDate = (iso?: string): string => {
   if (!iso) return '';
@@ -71,11 +68,10 @@ interface SeminarCommentNodeProps {
   comment: DialecticComment;
   depth: number;
   currentUser?: UserProfile;
-  likedReplies: Record<string, boolean>;
   activeReplyId: string | null;
   onSetActiveReplyId: (id: string | null) => void;
   onSubmitNestedReply: (parentId: string, content: string) => Promise<void>;
-  onToggleLike: (commentId: string) => Promise<void>;
+  onToggleLike: (commentId: string, currentLiked: boolean) => Promise<void>;
   onSaveEdit: (commentId: string, newContent: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
 }
@@ -84,7 +80,6 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
   comment,
   depth,
   currentUser,
-  likedReplies,
   activeReplyId,
   onSetActiveReplyId,
   onSubmitNestedReply,
@@ -133,16 +128,8 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
     }
   }, [isReplyingHere]);
 
-  const isLiked =
-    !!likedReplies[comment.id] ||
-    (likedReplies[comment.id] === undefined && !!comment.userAssented);
-  const displayLikes = isLiked
-    ? comment.userAssented
-      ? comment.assents
-      : comment.assents + 1
-    : comment.userAssented
-    ? Math.max(0, comment.assents - 1)
-    : comment.assents;
+  const isLiked = Boolean(comment.userAssented);
+  const displayLikes = Math.max(0, comment.assents || 0);
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,7 +274,7 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
               <div className="mt-2 pl-9 flex items-center gap-3 flex-wrap text-xs font-sans text-theme-muted">
                 <button
                   type="button"
-                  onClick={() => void onToggleLike(comment.id)}
+                  onClick={() => void onToggleLike(comment.id, isLiked)}
                   className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     isLiked ? 'text-[#dfba69] font-medium' : 'hover:text-theme-main'
                   }`}
@@ -460,7 +447,6 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
                 comment={child}
                 depth={depth + 1}
                 currentUser={currentUser}
-                likedReplies={likedReplies}
                 activeReplyId={activeReplyId}
                 onSetActiveReplyId={onSetActiveReplyId}
                 onSubmitNestedReply={onSubmitNestedReply}
@@ -480,7 +466,7 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
   book,
   seminarPostId: propSeminarPostId,
   currentUser,
-  comments,
+  comments = [],
   onBack,
   onNavigate,
   onShowToast,
@@ -488,7 +474,6 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
   const { isAmharic } = useLanguage();
   const queryClient = useQueryClient();
 
-  const [likedReplies, setLikedReplies] = useState<Record<string, boolean>>({});
   const [activeReplyId, setActiveReplyId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [reflectionInput, setReflectionInput] = useState('');
@@ -498,17 +483,17 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
 
   const mainComposerRef = useRef<HTMLTextAreaElement>(null);
 
-  const seminarPostKey = ['book-seminar-post', book?.id, currentUser?.id] as const;
+  const seminarPostKey = ['book-seminar-post', book?.id] as const;
 
   const { data: fetchedSeminarPostId = null } = useQuery({
     queryKey: seminarPostKey,
-    queryFn: () => getOrCreateBookSeminarPostId(book!, currentUser?.id || undefined),
+    queryFn: () => getBookSeminarPostId(book!.id),
     enabled: Boolean(book?.id && !propSeminarPostId),
     staleTime: 60_000,
   });
 
   const activeSeminarPostId = propSeminarPostId ?? fetchedSeminarPostId;
-  const threadKey = ['discussion-thread', activeSeminarPostId] as const;
+  const threadKey = ['discussion-thread', activeSeminarPostId, currentUser?.id] as const;
 
   const { data: threadData = [], isPending: isThreadPending } = useQuery({
     queryKey: threadKey,
@@ -516,21 +501,6 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
     enabled: Boolean(activeSeminarPostId),
     staleTime: 30_000,
   });
-
-  const { data: threadLikedIds = EMPTY_LIKED_IDS } = useQuery({
-    queryKey: ['discussion-thread-likes', activeSeminarPostId, currentUser?.id],
-    queryFn: () =>
-      loadCurrentUserPostLikes(
-        threadData.map((reply) => reply.id),
-        currentUser?.id
-      ),
-    enabled: Boolean(activeSeminarPostId && currentUser?.id && threadData.length),
-    staleTime: 30_000,
-  });
-
-  useEffect(() => {
-    setLikedReplies(Object.fromEntries([...threadLikedIds].map((id) => [id, true])));
-  }, [threadLikedIds]);
 
   const deleteReplyMutation = useMutation({
     mutationFn: (replyId: string) => deleteDiscussionReply(replyId, currentUser!.id),
@@ -565,7 +535,7 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
             thesisTag: depth === 0 ? `Response #${idx + 1}` : 'Reply',
             avatar: isDeleted ? '' : reply.author?.avatar_url || '',
             assents: reply.like_count || 0,
-            userAssented: likedReplies[reply.id] ?? threadLikedIds.has(reply.id),
+            userAssented: Boolean(reply.userLiked),
             content: [isDeleted ? '[deleted]' : reply.content],
             replies: buildTree(reply.id, depth + 1),
           };
@@ -576,19 +546,9 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
       return [...roots].sort((a, b) => (b.assents || 0) - (a.assents || 0));
     }
     return [...roots].reverse();
-  }, [activeSeminarPostId, comments, threadData, likedReplies, threadLikedIds, sortOrder]);
+  }, [activeSeminarPostId, comments, threadData, sortOrder]);
 
   const totalContributions = countAllContributions(resolvedComments);
-
-  const ensureSeminarPostId = async (): Promise<string | null> => {
-    if (activeSeminarPostId) return activeSeminarPostId;
-    if (!book || !currentUser?.id) return null;
-    const createdId = await getOrCreateBookSeminarPostId(book, currentUser.id);
-    if (createdId) {
-      queryClient.setQueryData(seminarPostKey, createdId);
-    }
-    return createdId;
-  };
 
   const handleOpenMainComposer = () => {
     setComposerOpen(true);
@@ -608,8 +568,15 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
 
     setIsSubmitting(true);
     try {
-      const postId = await ensureSeminarPostId();
-      if (!postId) throw new Error('Could not initialize book seminar thread.');
+      const postId = activeSeminarPostId ?? (book?.id ? await getBookSeminarPostId(book.id) : null);
+      if (!postId) {
+        onShowToast(
+          isAmharic
+            ? 'የዚህ መጽሐፍ የሴሚናር ውይይት ገና አልተፈጠረም።'
+            : 'The seminar thread for this book has not been created yet.',
+        );
+        return;
+      }
 
       await createReply(currentUser.id, postId, trimmed);
       await queryClient.invalidateQueries({ queryKey: ['discussion-thread', postId] });
@@ -661,15 +628,13 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
     await deleteReplyMutation.mutateAsync(commentId);
   };
 
-  const handleToggleLike = async (commentId: string) => {
+  const handleToggleLike = async (commentId: string, currentlyLiked: boolean) => {
     if (!currentUser?.id) {
       onShowToast('You must be signed in to like a reflection.');
       return;
     }
-    const isLiked = !!likedReplies[commentId];
     try {
-      await toggleReplyLike(commentId, currentUser.id, isLiked);
-      setLikedReplies((prev) => ({ ...prev, [commentId]: !isLiked }));
+      await toggleReplyLike(commentId, currentUser.id, currentlyLiked);
       await queryClient.invalidateQueries({ queryKey: threadKey });
     } catch (error: any) {
       onShowToast(error?.message || 'Could not update like.');
@@ -684,10 +649,9 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
 
   return (
     <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-20 transition-colors duration-200">
-      {/* Compact Sticky Top Navigation */}
       <div className="sticky top-16 z-30 bg-theme-surface/95 backdrop-blur-xs border-b border-theme">
         <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3">
-         <button
+          <button
             type="button"
             onClick={() => (onBack ? onBack() : onNavigate('colloquium'))}
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-sans text-theme-muted hover:text-[#dfba69] transition-colors cursor-pointer group shrink-0"
@@ -739,9 +703,7 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
         </div>
       </div>
 
-      {/* Main Content */}
       <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 flex flex-col gap-6">
-        {/* Anchored Seminar Prompt Card */}
         <article className="bg-theme-surface rounded-2xl p-6 sm:p-8 border border-[#c8a256]/25 shadow-sm flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] font-sans font-semibold uppercase tracking-wider text-[#dfba69]">
@@ -808,7 +770,6 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
           </div>
         </article>
 
-        {/* Seminar Discussion Stream */}
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between pb-1">
             <h2 className="font-serif font-bold text-xl sm:text-[22px] text-theme-main flex items-baseline gap-2.5">
@@ -948,7 +909,6 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
                   comment={comment}
                   depth={0}
                   currentUser={currentUser}
-                  likedReplies={likedReplies}
                   activeReplyId={activeReplyId}
                   onSetActiveReplyId={setActiveReplyId}
                   onSubmitNestedReply={handleSubmitNestedReply}

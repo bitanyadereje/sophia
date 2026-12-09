@@ -1,6 +1,5 @@
 import { supabase } from '../../lib/supabase';
 import { Review, UserProfile } from '../../types';
-import { ensureContentTags, loadContentTags, saveContentTags } from '../../lib/contentTags';
 
 export const FEED_PAGE_SIZE = 20;
 export type FeedCursor = Pick<Review, 'created_at' | 'id'>;
@@ -9,26 +8,29 @@ export const loadReviewPage = async (cursor?: FeedCursor): Promise<Review[]> => 
   let query = supabase
     .from('reviews')
     .select('*')
+    .eq('status', 'published')
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(FEED_PAGE_SIZE);
 
   if (cursor) {
-    query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
+    query = query.or(
+      `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`,
+    );
   }
   const { data, error } = await query;
   if (error) throw error;
-  const rows = (data ?? []) as Review[];
-  const tags = await loadContentTags('review_tags', 'review_id', rows.map((review) => review.id));
-  return rows.map((review) => ({ ...review, tags: tags[review.id] ?? [] }));
+  return (data ?? []) as Review[];
 };
 
 export const loadReviews = async (): Promise<Review[]> => {
-  const { data, error } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
+  const { data, error } = await supabase
+    .from('reviews')
+    .select('*')
+    .eq('status', 'published')
+    .order('created_at', { ascending: false });
   if (error) throw error;
-  const rows = (data ?? []) as Review[];
-  const tags = await loadContentTags('review_tags', 'review_id', rows.map((review) => review.id));
-  return rows.map((review) => ({ ...review, tags: tags[review.id] ?? [] }));
+  return (data ?? []) as Review[];
 };
 
 export const mapReviewMutationError = (error: any): string => {
@@ -40,18 +42,24 @@ export const mapReviewMutationError = (error: any): string => {
 
 export const createReview = async (
   userId: string,
-  review: Pick<Review, 'book_id' | 'content' | 'rating' | 'quote' | 'status'> & { title?: string | null; tags?: string[] },
-) => {
-  const { tags = [], ...reviewData } = review;
-  await ensureContentTags(tags);
-  const { data, error } = await supabase.from('reviews').insert({ user_id: userId, ...reviewData }).select('*').single();
+  review: Pick<Review, 'book_id' | 'content' | 'rating' | 'quote' | 'status'> & {
+    title?: string | null;
+  },
+): Promise<Review> => {
+  const { data, error } = await supabase
+    .from('reviews')
+    .insert({ user_id: userId, ...review })
+    .select('*')
+    .single();
   if (error) throw error;
-  await saveContentTags('review_tags', 'review_id', data.id, tags);
-  return { ...data, tags } as Review;
+  return data as Review;
 };
 
-export const updateReview = async (id: string, userId: string, updated: Partial<Review>) => {
-  if (updated.tags !== undefined) await ensureContentTags(updated.tags);
+export const updateReview = async (
+  id: string,
+  userId: string,
+  updated: Partial<Review>,
+): Promise<Review> => {
   const patch = {
     ...(updated.title !== undefined ? { title: updated.title } : {}),
     ...(updated.content !== undefined ? { content: updated.content } : {}),
@@ -60,18 +68,25 @@ export const updateReview = async (id: string, userId: string, updated: Partial<
     ...(updated.status !== undefined ? { status: updated.status } : {}),
     updated_at: new Date().toISOString(),
   };
-  const { data, error } = await supabase.from('reviews').update(patch).eq('id', id).eq('user_id', userId).select('*').single();
+  const { data, error } = await supabase
+    .from('reviews')
+    .update(patch)
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select('*')
+    .single();
   if (error) throw error;
-  if (updated.tags !== undefined) await saveContentTags('review_tags', 'review_id', id, updated.tags);
-  return { ...data, tags: updated.tags } as Review;
+  return data as Review;
 };
 
-export const deleteReview = async (id: string, userId: string) => {
+export const deleteReview = async (id: string, userId: string): Promise<void> => {
   const { error } = await supabase.from('reviews').delete().eq('id', id).eq('user_id', userId);
   if (error) throw error;
 };
 
-export const getReviewerProfile = async (userId: string): Promise<Pick<UserProfile, 'id' | 'name' | 'avatar' | 'title'> | null> => {
+export const getReviewerProfile = async (
+  userId: string,
+): Promise<Pick<UserProfile, 'id' | 'name' | 'avatar'> | null> => {
   const { data, error } = await supabase
     .from('profiles')
     .select('id, name, avatar_url')
@@ -84,6 +99,15 @@ export const getReviewerProfile = async (userId: string): Promise<Pick<UserProfi
     id: data.id,
     name: data.name ?? '',
     avatar: data.avatar_url ?? '',
-    title: '',
   };
+};
+
+export const loadReviewById = async (id: string): Promise<Review> => {
+  const { data, error } = await supabase
+    .from('reviews')
+    .select('*')
+    .eq('id', id)
+    .single();
+  if (error) throw error;
+  return data as Review;
 };
