@@ -35,7 +35,11 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(comment.content);
   const isCurrentUser = comment.user_id === currentUser.id;
-  const authorName = comment.author?.name?.trim() || comment.author?.username?.trim() || (isCurrentUser ? currentUser.name : '') || 'Reader';
+  const authorName =
+    comment.author?.name?.trim() ||
+    comment.author?.username?.trim() ||
+    (isCurrentUser ? currentUser.name : '') ||
+    'Reader';
   const authorAvatar = comment.author?.avatar_url || (isCurrentUser ? currentUser.avatar : '') || '';
   const likeData = commentLikes[comment.id] || { totalLikes: 0, isLikedByMe: false };
   const isReplying = replyingToCommentId === comment.id;
@@ -63,21 +67,46 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
       </div>
 
       {isEditing ? (
-        <form className="mt-2 pl-9 flex flex-col gap-2 max-w-xl" onSubmit={(event) => {
-          event.preventDefault();
-          const content = editDraft.trim();
-          if (!content) return;
-          onEdit(comment.id, content);
-          setIsEditing(false);
-        }}>
-          <textarea rows={3} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} className="w-full text-sm bg-transparent border border-stone-300 dark:border-stone-700 rounded-lg p-2.5 text-theme-main focus:outline-none focus:border-stone-500 font-serif resize-y shadow-2xs" />
+        <form
+          className="mt-2 pl-9 flex flex-col gap-2 max-w-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const content = editDraft.trim();
+            if (!content) return;
+            onEdit(comment.id, content);
+            setIsEditing(false);
+          }}
+        >
+          <textarea
+            rows={3}
+            value={editDraft}
+            onChange={(event) => setEditDraft(event.target.value)}
+            className="w-full text-sm bg-transparent border border-stone-300 dark:border-stone-700 rounded-lg p-2.5 text-theme-main focus:outline-none focus:border-stone-500 font-serif resize-y shadow-2xs"
+          />
           <div className="flex items-center gap-2">
-            <button type="submit" disabled={!editDraft.trim()} className="px-3 py-1 bg-stone-800 text-white dark:bg-stone-200 dark:text-stone-900 rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer">{isAmharic ? 'Save' : 'Save'}</button>
-            <button type="button" onClick={() => { setEditDraft(comment.content); setIsEditing(false); }} className="px-3 py-1 rounded-md text-xs font-medium text-theme-muted hover:text-theme-main cursor-pointer">{isAmharic ? 'Cancel' : 'Cancel'}</button>
+            <button
+              type="submit"
+              disabled={!editDraft.trim()}
+              className="px-3 py-1 bg-stone-800 text-white dark:bg-stone-200 dark:text-stone-900 rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditDraft(comment.content);
+                setIsEditing(false);
+              }}
+              className="px-3 py-1 rounded-md text-xs font-medium text-theme-muted hover:text-theme-main cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         </form>
       ) : (
-        <p className="mt-1.5 pl-9 text-sm text-theme-body leading-relaxed whitespace-pre-line font-serif">{comment.content}</p>
+        <p className="mt-1.5 pl-9 text-sm text-theme-body leading-relaxed whitespace-pre-line font-serif">
+          {comment.content}
+        </p>
       )}
 
       <div className="mt-2 pl-9 flex items-center gap-4 text-xs text-theme-muted">
@@ -87,7 +116,7 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
           className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
             likeData.isLikedByMe ? 'text-theme-accent font-medium' : 'hover:text-theme-main'
           }`}
-          title={isAmharic ? 'á‹á‹°á‹µ' : 'Like comment'}
+          title={isAmharic ? 'ውደድ' : 'Like comment'}
         >
           <span
             className="material-symbols-outlined text-[15px]"
@@ -102,12 +131,37 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
           onClick={() => onReply(comment.id)}
           className="font-medium hover:text-theme-main hover:underline transition-colors cursor-pointer"
         >
-          {isReplying ? (isAmharic ? 'áˆ°áˆ­á‹' : 'Cancel') : (isAmharic ? 'áˆ˜áˆáˆµ áˆµáŒ¥' : 'Reply')}
+          {isReplying ? (isAmharic ? 'ሰርዝ' : 'Cancel') : (isAmharic ? 'መልስ ስጥ' : 'Reply')}
         </button>
         {isCurrentUser && (
           <>
-            <button type="button" onClick={() => { setEditDraft(comment.content); setIsEditing(true); }} className="font-medium hover:text-theme-main hover:underline transition-colors cursor-pointer">{isAmharic ? 'አርትዕ' : 'Edit'}</button>
-            <button type="button" onClick={() => { if (window.confirm(isAmharic ? 'ይህን አስተያየት ከመልሶቹ ጋር ይሰርዙ?' : 'Delete this comment and its replies?')) onDelete(comment.id); }} className="font-medium text-red-600 hover:text-red-700 hover:underline transition-colors cursor-pointer">{isAmharic ? 'ሰርዝ' : 'Delete'}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditDraft(comment.content);
+                setIsEditing(true);
+              }}
+              className="font-medium hover:text-theme-main hover:underline transition-colors cursor-pointer"
+            >
+              {isAmharic ? 'አርትዕ' : 'Edit'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    isAmharic
+                      ? 'ይህን አስተያየት ከመልሶቹ ጋር ይሰርዙ?'
+                      : 'Delete this comment and its replies?',
+                  )
+                ) {
+                  onDelete(comment.id);
+                }
+              }}
+              className="font-medium text-red-600 hover:text-red-700 hover:underline transition-colors cursor-pointer"
+            >
+              {isAmharic ? 'ሰርዝ' : 'Delete'}
+            </button>
           </>
         )}
       </div>
@@ -121,7 +175,7 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
             rows={2}
             value={replyDraft}
             onChange={(event) => onReplyDraftChange(event.target.value)}
-            placeholder={isAmharic ? 'áˆ˜áˆáˆµ áˆµáŒ¥...' : `Reply to ${authorName}...`}
+            placeholder={isAmharic ? 'መልስ ስጥ...' : `Reply to ${authorName}...`}
             className="w-full text-sm bg-transparent border border-stone-300 dark:border-stone-700 rounded-lg p-2.5 text-theme-main placeholder:text-stone-400 focus:outline-none focus:border-stone-500 font-serif resize-none shadow-2xs"
           />
           <button
@@ -129,7 +183,7 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
             disabled={!replyDraft.trim()}
             className="self-start px-3 py-1 bg-stone-800 text-white dark:bg-stone-200 dark:text-stone-900 rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer shadow-2xs"
           >
-            {isAmharic ? 'áˆ˜áˆáˆµ' : 'Reply'}
+            {isAmharic ? 'መልስ' : 'Reply'}
           </button>
         </form>
       )}

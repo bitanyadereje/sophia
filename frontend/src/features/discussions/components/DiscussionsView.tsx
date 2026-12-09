@@ -11,6 +11,7 @@ import {
   loadCurrentUserPostLikes,
   loadDiscussionPage,
   loadDiscussionTags,
+  loadDiscussionsWithAuthors,
   loadThreadRepliesWithAuthors,
   togglePostLike,
   toggleReplyLike,
@@ -102,9 +103,8 @@ interface NestedCommentItemProps {
   comment: QuestionReply;
   postAuthorName: string;
   depth: number;
-  likedReplies: Record<string, boolean>;
   currentUser?: UserProfile;
-  onToggleLike: (replyId: string) => void;
+  onToggleLike: (replyId: string, currentlyLiked: boolean) => void;
   onEditReply: (replyId: string, content: string) => Promise<void>;
   onDeleteReply: (replyId: string) => Promise<void>;
   inlineReplyingId: string | null;
@@ -116,7 +116,6 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
   comment,
   postAuthorName,
   depth,
-  likedReplies,
   currentUser,
   onToggleLike,
   onEditReply,
@@ -162,17 +161,8 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [menuOpen]);
 
-  const isReplyLiked =
-    !!likedReplies[comment.id] ||
-    (likedReplies[comment.id] === undefined && !!comment.userLiked);
-  const baseLikes = comment.likesCount || 0;
-  const displayLikes = isReplyLiked
-    ? comment.userLiked
-      ? baseLikes
-      : baseLikes + 1
-    : comment.userLiked
-    ? Math.max(0, baseLikes - 1)
-    : baseLikes;
+  const isReplyLiked = Boolean(comment.userLiked);
+  const displayLikes = Math.max(0, comment.likesCount || 0);
 
   const handleInlineSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -339,7 +329,7 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
       <div className="mt-2.5 pl-9 flex items-center gap-5 text-xs font-sans text-theme-muted">
         <button
           type="button"
-          onClick={() => onToggleLike(comment.id)}
+          onClick={() => onToggleLike(comment.id, isReplyLiked)}
           className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
             isReplyLiked ? 'text-[#dfba69] font-medium' : 'hover:text-theme-main'
           }`}
@@ -405,7 +395,6 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
               comment={child}
               postAuthorName={postAuthorName}
               depth={depth + 1}
-              likedReplies={likedReplies}
               currentUser={currentUser}
               onToggleLike={onToggleLike}
               onEditReply={onEditReply}
@@ -438,18 +427,15 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const tagCatalog = tagCatalogQuery.data ?? [];
   const discussionFilters: (string | null)[] = [null, ...DISCUSSION_PRESET_TAGS];
 
-  // The open thread comes from the URL (/discussions/:id), passed down as targetQuestionId
   const navigate = useNavigate();
   const location = useLocation();
   const activeThreadId = targetQuestionId || null;
 
-  // Feed Search & Filter state
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [activeCustomTag, setActiveCustomTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'discussed'>('recent');
 
-  // Thread Detail UI state
   const [threadSort, setThreadSort] = useState<'top' | 'newest'>('top');
   const [composerOpen, setComposerOpen] = useState(false);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
@@ -457,12 +443,11 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const threadMenuRef = useRef<HTMLDivElement>(null);
 
   const [likedQuestions, setLikedQuestions] = useState<Record<string, boolean>>({});
-  const [likedReplies, setLikedReplies] = useState<Record<string, boolean>>({});
   const { isSaved, toggle: toggleSave } = useBookmarks(currentUser?.id, 'post', onShowToast);
 
   const toQuestion = React.useCallback(
     (post: any, replies: QuestionReply[] = []): Question => {
-      const isCurrentUserPost = Boolean(currentUser?.id && post?.user_id === currentUser.id);
+      const isCurrentUserPost = Boolean(currentUser?.id && post?.author_id === currentUser.id);
       const { name, avatar } = extractAuthor(
         post,
         isCurrentUserPost ? currentUser?.name || 'Reader' : 'Reader',
@@ -531,6 +516,27 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     [discussionsData],
   );
 
+  const hasActiveThreadInFeed = Boolean(
+    activeThreadId && questions.some((q) => q.id === activeThreadId),
+  );
+
+  const { data: fetchedDirectQuestion, isPending: isDirectQuestionPending } = useQuery({
+    queryKey: ['discussion-by-id', activeThreadId],
+    enabled: Boolean(activeThreadId && !hasActiveThreadInFeed),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const allPosts = await loadDiscussionsWithAuthors();
+      const match = allPosts.find((p) => p.id === activeThreadId);
+      if (!match) return null;
+      const tagsByPost = await loadDiscussionTags([match.id]);
+      return {
+        ...toQuestion(match),
+        topic: tagsByPost[match.id]?.[0] || 'Reflections',
+        tags: tagsByPost[match.id] ?? [],
+      };
+    },
+  });
+
   const updateFeed = (update: (question: Question) => Question | null) => {
     queryClient.setQueryData<any>(discussionsKey, (old: any) =>
       old
@@ -550,29 +556,20 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const prefetchThread = React.useCallback(
     (threadId: string) => {
       void queryClient.prefetchQuery({
-        queryKey: ['discussion-thread', threadId],
-        queryFn: () => loadThreadRepliesWithAuthors(threadId),
+        queryKey: ['discussion-thread', threadId, currentUser?.id],
+        queryFn: () => loadThreadRepliesWithAuthors(threadId, currentUser?.id || undefined),
         staleTime: 30_000,
       });
     },
-    [queryClient],
+    [currentUser?.id, queryClient],
   );
 
-  const { data: threadData = [], isPending: isThreadPending } = useQuery({
-    queryKey: ['discussion-thread', activeThreadId],
-    queryFn: () => loadThreadRepliesWithAuthors(activeThreadId!),
-    enabled: Boolean(activeThreadId),
-    staleTime: 30_000,
-  });
+  const threadKey = ['discussion-thread', activeThreadId, currentUser?.id] as const;
 
-  const { data: threadLikedIds = EMPTY_LIKED_IDS } = useQuery({
-    queryKey: ['discussion-thread-likes', activeThreadId, currentUser?.id],
-    queryFn: () =>
-      loadCurrentUserPostLikes(
-        threadData.map((reply) => reply.id),
-        currentUser?.id,
-      ),
-    enabled: Boolean(activeThreadId && currentUser?.id && threadData.length),
+  const { data: threadData = [], isPending: isThreadPending } = useQuery({
+    queryKey: threadKey,
+    queryFn: () => loadThreadRepliesWithAuthors(activeThreadId!, currentUser?.id || undefined),
+    enabled: Boolean(activeThreadId),
     staleTime: 30_000,
   });
 
@@ -584,10 +581,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     });
     setLikedQuestions(myLikes);
   }, [questions]);
-
-  useEffect(() => {
-    setLikedReplies(Object.fromEntries([...threadLikedIds].map((id) => [id, true])));
-  }, [threadLikedIds]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -632,8 +625,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       if (context?.previous) queryClient.setQueryData(discussionsKey, context.previous);
       onShowToast('Failed to delete reply. Restored.');
     },
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: ['discussion-thread', activeThreadId] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: threadKey }),
   });
 
   const [inlineReplyingId, setInlineReplyingId] = useState<string | null>(null);
@@ -690,7 +682,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                         topic: variables.tags[0] || 'Reflections',
                         tags: variables.tags,
                         custom_tags: normalizedCustom,
-                        user_id: currentUser?.id,
+                        author_id: currentUser?.id,
                         author: {
                           name: currentUser?.name || 'Reader',
                           avatar_url: currentUser?.avatar || '',
@@ -715,7 +707,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     onError: (error: any) => onShowToast(error?.message || 'Could not post question.'),
   });
 
-  // Reset thread UI whenever the open thread changes (including browser Back/Forward)
   useEffect(() => {
     setInlineReplyingId(null);
     setThreadReplyInput('');
@@ -724,7 +715,9 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     setConfirmThreadDelete(false);
   }, [activeThreadId]);
 
-  const activeQuestion = questions.find((q) => q.id === activeThreadId);
+  const activeQuestion =
+    questions.find((q) => q.id === activeThreadId) ??
+    (fetchedDirectQuestion?.id === activeThreadId ? fetchedDirectQuestion : undefined);
 
   const threadReplies = useMemo(() => {
     const byParent = new Map<string, typeof threadData>();
@@ -734,7 +727,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
     const build = (parentId: string): QuestionReply[] =>
       (byParent.get(parentId) ?? []).map((reply: any) => {
-        const isCurrentUserReply = Boolean(currentUser?.id && reply?.user_id === currentUser.id);
+        const isCurrentUserReply = Boolean(currentUser?.id && reply?.author_id === currentUser.id);
         const { name, avatar } = extractAuthor(
           reply,
           isCurrentUserReply ? currentUser?.name || 'Reader' : 'Reader',
@@ -748,7 +741,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
           timeAgo: formatEditorialDate(reply.created_at),
           text: reply.content,
           likesCount: reply.like_count,
-          userLiked: likedReplies[reply.id] ?? threadLikedIds.has(reply.id),
+          userLiked: Boolean(reply.userLiked),
           replies: build(reply.id),
         };
       });
@@ -764,9 +757,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     currentUser?.avatar,
     currentUser?.id,
     currentUser?.name,
-    likedReplies,
     threadData,
-    threadLikedIds,
     threadSort,
   ]);
 
@@ -850,16 +841,15 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     }
   };
 
-  const handleToggleReplyLike = async (replyId: string) => {
+  const handleToggleReplyLike = async (replyId: string, currentlyLiked: boolean) => {
     if (!currentUser?.id) {
       onShowToast('You must be signed in to like a reply.');
       return;
     }
-    const isLiked = !!likedReplies[replyId];
     try {
-      await toggleReplyLike(replyId, currentUser.id, isLiked);
-      setLikedReplies((prev) => ({ ...prev, [replyId]: !isLiked }));
-      onShowToast(isLiked ? 'Like removed' : 'Liked reply');
+      await toggleReplyLike(replyId, currentUser.id, currentlyLiked);
+      await queryClient.invalidateQueries({ queryKey: threadKey });
+      onShowToast(currentlyLiked ? 'Like removed' : 'Liked reply');
     } catch (error: any) {
       onShowToast(error?.message || 'Could not update reply like.');
     }
@@ -876,7 +866,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     }
     try {
       await createReply(currentUser.id, parentId, text);
-      await queryClient.invalidateQueries({ queryKey: ['discussion-thread', activeThreadId] });
+      await queryClient.invalidateQueries({ queryKey: threadKey });
       if (activeThreadId) {
         updateFeed((question) =>
           question.id === activeThreadId
@@ -897,7 +887,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     }
     try {
       await updateDiscussionReply(replyId, currentUser.id, content);
-      await queryClient.invalidateQueries({ queryKey: ['discussion-thread', activeThreadId] });
+      await queryClient.invalidateQueries({ queryKey: threadKey });
       onShowToast('Reply updated');
     } catch (error: any) {
       onShowToast(error?.message || 'Could not update reply.');
@@ -930,7 +920,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     }
     try {
       await createReply(currentUser.id, activeQuestion.id, text);
-      await queryClient.invalidateQueries({ queryKey: ['discussion-thread', activeThreadId] });
+      await queryClient.invalidateQueries({ queryKey: threadKey });
       updateFeed((question) =>
         question.id === activeQuestion.id
           ? { ...question, repliesCount: question.repliesCount + 1 }
@@ -1103,7 +1093,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     countAllReplies(threadReplies),
   );
 
-  if (activeThreadId && !activeQuestion && isFeedPending) {
+  if (activeThreadId && !activeQuestion && (isFeedPending || isDirectQuestionPending)) {
     return (
       <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-20">
         <div className="max-w-5xl xl:max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-6">
@@ -1133,9 +1123,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       >
         {activeQuestion ? (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-10 lg:gap-12 items-start animate-in fade-in duration-150">
-            {/* PRIMARY LEFT COLUMN */}
             <div className="flex flex-col gap-6 min-w-0">
-              {/* Top Navigation & Passive Actions Bar */}
               <div className="flex items-center justify-between">
                 <button
                   type="button"
@@ -1255,7 +1243,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 </div>
               </div>
 
-              {/* Anchored Symposium Prompt Card */}
               <article className="bg-theme-surface rounded-2xl p-6 sm:p-8 border border-[#c8a256]/25 shadow-sm flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex flex-wrap gap-1.5">
@@ -1299,7 +1286,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   </div>
                 )}
 
-                {/* Author Byline */}
                 <div className="flex items-center gap-2.5 pt-1">
                   <AvatarWithFallback
                     src={activeQuestion.authorAvatar}
@@ -1319,7 +1305,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   </span>
                 </div>
 
-                {/* Soft Divider & Balanced Engagement Row */}
                 <div className="pt-4 mt-1 border-t border-stone-500/20 flex items-center justify-between gap-4 flex-wrap text-xs sm:text-sm font-sans">
                   <div className="flex items-center gap-4">
                     <button
@@ -1369,7 +1354,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                 </div>
               </article>
 
-              {/* Discussion Stream */}
               <section className="flex flex-col gap-4 pt-1">
                 <div className="flex items-center justify-between pb-1">
                   <h2 className="font-serif font-bold text-xl sm:text-[22px] text-theme-main flex items-baseline gap-2.5">
@@ -1407,7 +1391,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                   )}
                 </div>
 
-                {/* Inline Reflection Composer */}
                 {composerOpen && (
                   <form
                     onSubmit={handleSubmitThreadReply}
@@ -1480,7 +1463,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                         comment={reply}
                         postAuthorName={activeQuestion.author}
                         depth={0}
-                        likedReplies={likedReplies}
                         currentUser={currentUser}
                         onToggleLike={handleToggleReplyLike}
                         onEditReply={handleEditNestedReply}
@@ -1509,7 +1491,6 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
               </section>
             </div>
 
-            {/* CONTEXTUAL RIGHT RAIL */}
             <aside className="lg:sticky lg:top-24 flex flex-col gap-7 pt-1 lg:border-l lg:border-stone-500/20 lg:pl-8">
               <div className="flex flex-col gap-3.5">
                 <h3 className="font-serif text-[15px] font-bold text-theme-main">
