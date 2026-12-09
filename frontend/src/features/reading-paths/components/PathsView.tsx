@@ -654,6 +654,29 @@ export const PathsView: React.FC<PathsViewProps> = ({
     const isCurrentActive = effectiveEnrolledPath?.id === activePath.id;
     const pathSaved = isSaved(activePath.id);
 
+    const handleSharePath = async () => {
+      const shareUrl = window.location.href;
+      const shareText = `${activePath.title} — ${shareUrl}`;
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+        } else {
+          const textarea = document.createElement('textarea');
+          textarea.value = shareUrl;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textarea);
+        }
+        onShowToast(isAmharic ? 'የንባብ መርሃ-ግብር ተገልብጧል' : 'Reading plan link copied');
+      } catch {
+        onShowToast(isAmharic ? `አገናኝ፡ ${shareText}` : `Share link: ${shareUrl}`);
+      }
+    };
+
     return (
       <div className="flex min-h-screen flex-col bg-theme-app pt-16 pb-28 text-theme-body transition-colors duration-200 md:pb-16">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-4 pb-12 sm:px-6 sm:pt-6 lg:max-w-5xl lg:px-8">
@@ -700,7 +723,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => onShowToast(isAmharic ? 'የንባብ መርሃ-ግብር ተገልብጧል' : 'Reading plan itinerary copied')}
+                onClick={() => void handleSharePath()}
                 className={`${BTN_SECONDARY} w-10 px-0`}
                 aria-label={isAmharic ? 'የንባብ እቅዱን አጋራ' : 'Share reading plan'}
                 title={isAmharic ? 'የንባብ እቅዱን አጋራ' : 'Share reading plan'}
@@ -1048,13 +1071,13 @@ export const PathsView: React.FC<PathsViewProps> = ({
               >
                 {areHeroBooksPending ? (
                   <div className="py-3">
-                    <RouteSketch difficulty={effectiveEnrolledPath.difficulty} className="w-full max-w-sm" />
+                    <RouteSketch difficulty={effectiveEnrolledPath.difficulty} stopCount={0} className="w-full max-w-sm" />
                   </div>
                 ) : heroStations.length > 0 ? (
                   <TrailMap compact stations={heroStations} isAmharic={isAmharic} onOpenBook={onSelectBook} />
                 ) : (
                   <div className="py-2">
-                    <RouteSketch difficulty={effectiveEnrolledPath.difficulty} className="w-full max-w-sm" />
+                    <RouteSketch difficulty={effectiveEnrolledPath.difficulty} stopCount={0} className="w-full max-w-sm" />
                   </div>
                 )}
               </div>
@@ -1209,7 +1232,7 @@ export const PathsView: React.FC<PathsViewProps> = ({
                     className="flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-theme bg-theme-surface shadow-xs transition-colors hover:border-theme-accent/60"
                   >
                     <div className="bg-theme-subtle px-4 pt-4">
-                      <RouteSketch difficulty={path.difficulty} className="w-full" />
+                      <RouteSketch difficulty={path.difficulty} stopCount={0} className="w-full" />
                     </div>
                     <div className="flex flex-1 flex-col p-5">
                       <div className="flex items-center justify-between gap-2">
@@ -1713,7 +1736,11 @@ export const PathsView: React.FC<PathsViewProps> = ({
 
                 <div className="mt-3 rounded-2xl border border-theme bg-theme-surface p-4 shadow-xs">
                   <div className="rounded-xl bg-theme-subtle px-3 pt-3">
-                    <RouteSketch difficulty={newPath.difficulty} className="w-full" />
+                    <RouteSketch
+                      difficulty={newPath.difficulty}
+                      stopCount={selectedStops.length}
+                      className="w-full"
+                    />
                   </div>
 
                   <div className="mt-3 flex items-center justify-between gap-2">

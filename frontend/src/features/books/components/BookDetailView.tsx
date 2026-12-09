@@ -3,8 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Book, Note, Review, ScreenId, UserProfile, ReadingStatus, Question } from '../../../types';
 import { useLanguage } from '../../../context/LanguageContext';
 import { NotesView } from '../../notes/components/NotesView';
-import { loadNotes } from '../../notes/notes.service';
+import { createNote, loadNotes } from '../../notes/notes.service';
 import { loadUserLibraryBook, removeBookFromLibrary, updateBookStatus } from '../../library/library.service';
+import { loadReviews } from '../../reviews/review.service';
 import { BookCover } from './BookCover';
 
 interface BookDetailViewProps {
@@ -13,7 +14,7 @@ interface BookDetailViewProps {
   reviews?: Review[];
   currentUser?: UserProfile;
   onAddNote?: (n: Note) => void;
-  onAddReview?: (reviewData: any) => void;
+  onAddReview?: (reviewData: any) => Promise<any> | any;
   onAddQuestion?: (q: Question) => void;
   onAddReply?: (questionId: string, replyText: string) => void;
   onNavigate: (screen: ScreenId) => void;
@@ -33,12 +34,11 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   book,
   reviews = [],
   currentUser,
-  onAddNote,
   onAddReview,
   onNavigate,
   onBack,
   onOpenSeminar,
-  onShowToast
+  onShowToast,
 }) => {
   const { isAmharic } = useLanguage();
   const queryClient = useQueryClient();
@@ -65,11 +65,17 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   });
   const bookNotes = notes;
 
+  const { data: fetchedReviews = [] } = useQuery({
+    queryKey: ['reviews'],
+    queryFn: loadReviews,
+  });
+
   const { data: libraryBook } = useQuery({
     queryKey: ['library', currentUser?.id, book.id],
     queryFn: () => loadUserLibraryBook(currentUser!.id, book.id),
     enabled: Boolean(currentUser?.id),
   });
+
   const libraryStatusMutation = useMutation({
     mutationFn: (values: { status: ReadingStatus; pagesRead?: number }) =>
       updateBookStatus(currentUser!.id, book.id, values.status, values.pagesRead),
@@ -79,6 +85,17 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
     },
     onError: () => onShowToast('Could not update your library'),
   });
+
+  const createNoteMutation = useMutation({
+    mutationFn: (values: { title: string; content: string }) =>
+      createNote(currentUser!.id, book.id, values.title, values.content),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['notes', currentUser?.id, book.id] });
+      await queryClient.invalidateQueries({ queryKey: ['notes', currentUser?.id] });
+      await queryClient.invalidateQueries({ queryKey: ['notes', 'all', currentUser?.id] });
+    },
+  });
+
   const isBookSaved = Boolean(libraryBook);
   const saveBookMutation = useMutation({
     mutationFn: async (save: boolean): Promise<void> => {
@@ -92,8 +109,9 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   });
 
   const bookReviews = useMemo(() => {
-    return reviews.filter((r) => r.book_id === book.id);
-  }, [reviews, book.id]);
+    const source = fetchedReviews.length > 0 ? fetchedReviews : reviews;
+    return source.filter((r) => r.book_id === book.id && (r.status === 'published' || !r.status));
+  }, [fetchedReviews, reviews, book.id]);
 
   const currentStatus: ReadingStatus | null = libraryBook ? (libraryBook.status as ReadingStatus) : null;
   const currentStatusOption = STATUS_OPTIONS.find((s) => s.value === currentStatus);
@@ -122,59 +140,72 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
     setIsReviewModalOpen(true);
   };
 
-  const handleSaveReadingLog = (e: React.FormEvent) => {
+  const handleSaveReadingLog = async (e: React.FormEvent) => {
     e.preventDefault();
     const pageNum = Number(logPage) || 0;
-    if (currentUser?.id) libraryStatusMutation.mutate({ status: 'reading', pagesRead: pageNum });
-    else onShowToast('Sign in to update your library');
+    const loc = logLocation.trim();
+    if (!currentUser?.id) {
+      onShowToast('Sign in to update your library');
+      setIsLogModalOpen(false);
+      return;
+    }
+
+    libraryStatusMutation.mutate({ status: 'reading', pagesRead: pageNum });
+    if (loc) {
+      try {
+        await createNoteMutation.mutateAsync({
+          title: loc,
+          content: `Logged reading at page ${pageNum} (${loc}).`,
+        });
+      } catch {
+        onShowToast('Progress updated, but reading location note could not be saved.');
+      }
+    }
+    setLogLocation('');
     setIsLogModalOpen(false);
   };
 
-  const handleCreateNote = (e: React.FormEvent) => {
+  const handleCreateNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteText.trim()) return;
+    if (!currentUser?.id) return onShowToast('Sign in to save notes');
 
-    if (onAddNote) {
-      const newNote: Note = {
-        id: `note-${Date.now()}`,
-        user_id: (currentUser as any)?.id || '',
-        book_id: book.id,
-        title: noteLocation.trim() || null,
+    try {
+      await createNoteMutation.mutateAsync({
+        title: noteLocation.trim(),
         content: noteText.trim(),
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      onAddNote(newNote);
+      });
+      setNoteText('');
+      setNoteLocation('');
+      setIsNoteModalOpen(false);
+      onShowToast(`Note added to ${book.title}`);
+    } catch (err: any) {
+      onShowToast(err?.message || 'Could not save note');
     }
-
-    setNoteText('');
-    setNoteLocation('');
-    setIsNoteModalOpen(false);
-    onShowToast(`Note added to ${book.title}`);
   };
 
-  const handleCreateReview = (e: React.FormEvent) => {
+  const handleCreateReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revBody.trim()) return;
+    if (!currentUser?.id) return onShowToast('Sign in to publish a review');
 
     if (onAddReview) {
-      const newReview: Review = {
-        id: `rev-${Date.now()}`,
-        user_id: (currentUser as any)?.id || '',
+      const result = await onAddReview({
         book_id: book.id,
         title: null,
         content: revBody.trim(),
         rating: revRating,
         quote: revQuote.trim() || null,
         status: 'published',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        like_count: 0,
-        comment_count: 0,
-      };
-      onAddReview(newReview);
+      });
+      if (result && result.ok === false) {
+        onShowToast(result.error || 'Could not publish review');
+        return;
+      }
     }
 
+    await queryClient.invalidateQueries({ queryKey: ['reviews'] });
+    await queryClient.invalidateQueries({ queryKey: ['reviews-feed'] });
     setRevBody('');
     setRevQuote('');
     setIsReviewModalOpen(false);
@@ -227,27 +258,24 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   };
 
   const renderSecondary = () => {
-    switch (currentStatus) {
-      case null:
-        return (
-          <button type="button" onClick={() => changeStatus('to_be_read')} disabled={isBusy} className={t.secondaryBtn}>
-            <span className={t.icon}>bookmark_add</span>
-            <span>{isAmharic ? 'ወደ TBR አስቀምጥ' : 'Want to read'}</span>
-          </button>
-        );
-      default:
-        return null;
+    if (currentStatus === null) {
+      return (
+        <button type="button" onClick={() => changeStatus('to_be_read')} disabled={isBusy} className={t.secondaryBtn}>
+          <span className={t.icon}>bookmark_add</span>
+          <span>{isAmharic ? 'ወደ TBR አስቀምጥ' : 'Want to read'}</span>
+        </button>
+      );
     }
+    return null;
   };
 
   return (
     <div className="flex flex-col min-h-screen bg-theme-app text-theme-body pt-16 pb-28 md:pb-16 transition-colors duration-200">
-      {/* Top Sub-Bar */}
       <div className="sticky top-16 z-30 bg-theme-surface border-b border-theme shadow-xs">
         <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
-              onClick={() => onBack ? onBack() : onNavigate('colloquium')}
+              onClick={() => (onBack ? onBack() : onNavigate('colloquium'))}
               className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full bg-theme-subtle hover:bg-theme-muted text-theme-main transition-colors cursor-pointer"
               aria-label={isAmharic ? 'ተመለስ' : 'Back'}
             >
@@ -268,7 +296,15 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
               onClick={() => {
                 if (!currentUser?.id) return onShowToast('Sign in to save books.');
                 saveBookMutation.mutate(!isBookSaved);
-                onShowToast(isBookSaved ? (isAmharic ? 'ከተቀመጡ ተሰርዟል' : 'Removed from saved') : (isAmharic ? 'ጥራዙ ተቀምጧል' : 'Volume saved'));
+                onShowToast(
+                  isBookSaved
+                    ? isAmharic
+                      ? 'ከተቀመጡ ተሰርዟል'
+                      : 'Removed from saved'
+                    : isAmharic
+                      ? 'ጥራዙ ተቀምጧል'
+                      : 'Volume saved',
+                );
               }}
               className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full transition-colors cursor-pointer ${
                 isBookSaved ? 'text-theme-gold bg-theme-gold/10' : 'text-theme-muted hover:bg-theme-subtle'
@@ -295,15 +331,12 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
       </div>
 
       <div className="max-w-4xl xl:max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12 flex flex-col gap-6">
-        {/* 1. BOOK OVERVIEW CARD */}
         <section className="bg-theme-surface rounded-xl border border-theme p-6 sm:p-8 shadow-xs relative">
           <div className="flex flex-col sm:flex-row gap-6 sm:gap-7 items-start">
-            {/* Cover */}
             <div className="w-24 h-34 sm:w-28 sm:h-40 rounded-lg overflow-hidden flex-shrink-0 bg-theme-subtle border border-theme shadow-md relative mx-auto sm:mx-0">
               <BookCover book={book} className="h-full w-full rounded-none border-0 shadow-none" />
             </div>
 
-            {/* Book metadata */}
             <div className="flex flex-col flex-1 min-w-0 w-full">
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 <span className="text-[10px] uppercase font-bold tracking-wider text-theme-accent bg-theme-accent-light px-2 py-0.5 rounded border border-theme whitespace-nowrap">
@@ -326,7 +359,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                 </p>
               )}
 
-              {/* Stats row */}
               <div className="mt-5 pt-4 border-t border-theme flex flex-wrap items-center gap-4 text-xs text-theme-muted">
                 <span className="flex items-center gap-1.5">
                   <span className="material-symbols-outlined text-[16px] text-theme-accent">edit_note</span>
@@ -347,7 +379,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                 )}
               </div>
 
-              {/* Action buttons */}
               <div className="mt-5 pt-4 border-t border-theme">
                 {openMenu && (
                   <div
@@ -358,7 +389,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Status dropdown */}
                   <div className="relative">
                     <button
                       type="button"
@@ -374,8 +404,12 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                       <span className={`w-2 h-2 rounded-full ${currentStatus ? 'bg-theme-accent' : 'bg-theme-muted'}`} aria-hidden="true" />
                       <span>
                         {currentStatusOption
-                          ? isAmharic ? currentStatusOption.am : currentStatusOption.en
-                          : isAmharic ? 'በቤተ-መጻሕፍት የለም' : 'Not in library'}
+                          ? isAmharic
+                            ? currentStatusOption.am
+                            : currentStatusOption.en
+                          : isAmharic
+                            ? 'በቤተ-መጻሕፍት የለም'
+                            : 'Not in library'}
                       </span>
                       <span className="material-symbols-outlined text-[18px]">expand_more</span>
                     </button>
@@ -429,7 +463,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
           </div>
         </section>
 
-        {/* 2. SEMINAR LINK */}
         <section
           onClick={() => {
             if (onOpenSeminar) {
@@ -481,10 +514,20 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
           </button>
         </section>
 
-        {/* 3. NOTES */}
-        <NotesView userId={currentUser?.id} books={[book]} onShowToast={onShowToast} initialBookId={book.id} bookFilterId={book.id} compact />
+        <div className="space-y-2">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setIsNoteModalOpen(true)}
+              className={t.secondaryBtn}
+            >
+              <span className={t.icon}>add</span>
+              <span>{isAmharic ? 'ማስታወሻ ጨምር' : 'Add Note'}</span>
+            </button>
+          </div>
+          <NotesView userId={currentUser?.id} books={[book]} onShowToast={onShowToast} initialBookId={book.id} bookFilterId={book.id} compact />
+        </div>
 
-        {/* 4. REVIEWS */}
         <section className="bg-theme-surface rounded-xl border border-theme p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-theme">
             <div>
@@ -533,7 +576,7 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
               {bookReviews.map((rev) => {
                 const revDate = new Date(rev.created_at).toLocaleDateString(
                   isAmharic ? 'am-ET' : 'en',
-                  { year: 'numeric', month: 'short', day: 'numeric' }
+                  { year: 'numeric', month: 'short', day: 'numeric' },
                 );
 
                 return (
@@ -585,7 +628,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
         </section>
       </div>
 
-      {/* MODAL A: Log Reading */}
       {isLogModalOpen && (
         <div
           role="dialog"
@@ -666,7 +708,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
         </div>
       )}
 
-      {/* MODAL C: Add Note */}
       {isNoteModalOpen && (
         <div
           role="dialog"
@@ -735,7 +776,7 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!noteText.trim()}
+                  disabled={!noteText.trim() || createNoteMutation.isPending}
                   className="px-4 py-2 rounded-lg bg-theme-accent text-white font-semibold hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-2xs flex items-center gap-1.5"
                 >
                   <span className="material-symbols-outlined text-[16px]">save</span>
@@ -747,7 +788,6 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
         </div>
       )}
 
-      {/* MODAL D: Add Review */}
       {isReviewModalOpen && (
         <div
           role="dialog"
