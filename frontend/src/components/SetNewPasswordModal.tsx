@@ -54,11 +54,24 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
     setSaving(true);
     try {
       const { error: updateError } = await supabase.auth.updateUser({ password });
-      if (updateError) throw updateError;
+      if (updateError) {
+        const message = updateError.message.toLowerCase();
+        const expired = message.includes('expired') || message.includes('session');
+        setError(expired
+          ? (isAmharic
+            ? 'የይለፍ ቃል መቀየሪያ ሊንኩ ጊዜው አልፏል። አዲስ የይለፍ ቃል መቀየሪያ ኢሜይል ይጠይቁ።'
+            : 'This password reset link has expired. Request a new password reset email and try again.')
+          : (isAmharic
+            ? 'የይለፍ ቃሉን መቀየር አልተቻለም። የይለፍ ቃል መስፈርቶቹን አረጋግጠው እንደገና ይሞክሩ።'
+            : 'We could not update your password. Check the password requirements and try again.'));
+        return;
+      }
       onShowToast(isAmharic ? 'የይለፍ ቃል ተቀይሯል' : 'Password updated. You are signed in.');
       onClose();
-    } catch (err: any) {
-      setError(err?.message || (isAmharic ? 'የይለፍ ቃል መቀየር አልተቻለም' : 'Could not update your password. Try the reset link again.'));
+    } catch {
+      setError(isAmharic
+        ? 'የይለፍ ቃል መቀየር አልተቻለም። ሊንኩ ጊዜው አልፎ ሊሆን ይችላል፤ አዲስ ይጠይቁ።'
+        : 'We could not update your password. The reset link may have expired; request a new one and try again.');
     } finally {
       setSaving(false);
     }
