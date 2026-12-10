@@ -580,7 +580,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="px-3 py-2 border-b border-current/15">
                     <p className="text-xs font-serif font-bold truncate">{user.name}</p>
                     <p className="text-[10px] opacity-70 truncate">
-                      {user.title || (isAmharic ? 'አንባቢ' : 'Reader')}
+                      {isAmharic ? 'አንባቢ' : 'Reader'}
                     </p>
                   </div>
                   <button
