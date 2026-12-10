@@ -164,6 +164,7 @@ export const loadDiscussionPage = async (
     .select(discussionWithAuthor)
     .is('parent_id', null)
     .is('deleted_at', null)
+    .is('book_id', null) 
     .eq('is_moderated', false)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
