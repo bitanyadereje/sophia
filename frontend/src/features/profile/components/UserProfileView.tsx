@@ -91,14 +91,6 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   {user.name}
                 </h1>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-theme-muted">
-                  {user.location && (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[15px]">
-                        location_on
-                      </span>
-                      {user.location}
-                    </span>
-                  )}
                   {joinedLabel && (
                     <span className="inline-flex items-center gap-1">
                       <span className="material-symbols-outlined text-[15px]">
