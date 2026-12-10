@@ -621,17 +621,17 @@
  */
 [data-theme="light"], :root:not([data-theme]) {
   .bg-theme-surface {
-    background-color: #ffffff;
-    box-shadow: 0 1px 3px 0 rgba(24, 24, 27, 0.05), 0 4px 12px -2px rgba(24, 24, 27, 0.05);
+    background-color: var(--bg-surface);
+    box-shadow: 0 1px 3px 0 rgba(24, 24, 27, 0.07), 0 4px 12px -2px rgba(24, 24, 27, 0.07);
   }
   .bg-theme-subtle {
-    background-color: #efefed;
+    background-color: var(--bg-subtle);
   }
   .border-theme {
-    border-color: #e1e1de;
+    border-color: var(--border-color);
   }
   .border-theme-subtle {
-    border-color: #ececE9;
+    border-color: var(--border-subtle);
   }
 }
 
