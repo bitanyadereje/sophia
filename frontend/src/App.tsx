@@ -197,6 +197,9 @@ export const App: React.FC = () => {
       if (event === 'PASSWORD_RECOVERY') {
         setIsRecoveryOpen(true);
       }
+      if (event === 'SIGNED_OUT') {
+        setIsRecoveryOpen(false);
+      }
       if (!userId) {
         clearUserScopedCache(queryClient);
       }
