@@ -90,11 +90,6 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 <h1 className="font-serif text-2xl sm:text-3xl font-bold text-theme-main">
                   {user.name}
                 </h1>
-                {user.title && (
-                  <p className="text-sm text-theme-accent font-medium mt-0.5">
-                    {user.title}
-                  </p>
-                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-theme-muted">
                   {user.location && (
                     <span className="inline-flex items-center gap-1">
