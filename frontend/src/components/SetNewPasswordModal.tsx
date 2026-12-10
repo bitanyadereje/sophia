@@ -18,6 +18,7 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -25,6 +26,7 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
       setConfirm('');
       setError(null);
       setSaving(false);
+      setShowPassword(false);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -91,7 +93,7 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
               : 'Choose a new password for your account.'}
           </p>
           <input
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             required
             minLength={MIN_PASSWORD_LENGTH}
             autoComplete="new-password"
@@ -101,7 +103,7 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
             className="w-full bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-sm text-theme-main focus:outline-none focus:border-theme-accent"
           />
           <input
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             required
             minLength={MIN_PASSWORD_LENGTH}
             autoComplete="new-password"
@@ -110,6 +112,15 @@ export const SetNewPasswordModal: React.FC<SetNewPasswordModalProps> = ({ isOpen
             placeholder={isAmharic ? 'አዲሱን የይለፍ ቃል ያረጋግጡ' : 'Confirm new password'}
             className="w-full bg-theme-subtle border border-theme rounded-lg px-3 py-2 text-sm text-theme-main focus:outline-none focus:border-theme-accent"
           />
+          <button
+            type="button"
+            onClick={() => setShowPassword((shown) => !shown)}
+            className="text-xs text-theme-accent hover:underline cursor-pointer"
+          >
+            {showPassword
+              ? (isAmharic ? 'የይለፍ ቃሉን ደብቅ' : 'Hide passwords')
+              : (isAmharic ? 'የይለፍ ቃሉን አሳይ' : 'Show passwords')}
+          </button>
           {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
