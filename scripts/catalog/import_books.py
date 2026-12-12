@@ -57,12 +57,15 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 
 
 def prepare_candidate(row: dict[str, str], line: int, creator_id: str,
-                      existing_keys: set[tuple[str, str]], seen_keys: set[tuple[str, str]]) -> dict:
+                      existing_keys: set[tuple[str, str]], seen_keys: set[tuple[str, str]],
+                      include_pending: bool = False) -> dict:
+    """include_pending: also import pending rows; they are reviewed later in the admin dashboard."""
     status = row.get("approval_status", "").strip().casefold()
     name = row.get("title", "").strip()
     author = row.get("author", "").strip()
     base = {"csv_row": line, "title": name, "author": author}
-    if status != "approved":
+    accepted = status == "approved" or (include_pending and status == "pending")
+    if not accepted:
         label = {"pending": "skipped_pending", "rejected": "skipped_rejected"}.get(status, "skipped_unapproved")
         return {**base, "status": label, "reason": "Approval status is not approved."}
     errors = []
@@ -70,7 +73,10 @@ def prepare_candidate(row: dict[str, str], line: int, creator_id: str,
         errors.append("title is required")
     if not author:
         errors.append("author is required")
-    if row.get("language", "").strip().lower() not in LANGUAGES:
+    language = row.get("language", "").strip().lower()
+    # A pending row's blank language falls back to the database default ('en');
+    # the admin corrects it in the Review Queue before approving.
+    if language not in LANGUAGES and not (status == "pending" and not language):
         errors.append("language must be reviewed as en, am, gez, or other")
     if row.get("collection", "").strip() not in COLLECTIONS:
         errors.append("collection is missing or unrecognized")
@@ -266,7 +272,8 @@ def ensure_tradition(client: RestClient, state: dict[str, list[dict]], name: str
     return row["id"]
 
 
-def run_import(rows: list[dict[str, str]], client: RestClient, creator_id: str, apply: bool) -> list[dict]:
+def run_import(rows: list[dict[str, str]], client: RestClient, creator_id: str, apply: bool,
+               include_pending: bool = False) -> list[dict]:
     books = client.select_all("books", "id,title,author_name")
     tags = client.select_all("tags", "id,name,slug,category")
     traditions = client.select_all("traditions", "id,name,slug")
@@ -278,7 +285,7 @@ def run_import(rows: list[dict[str, str]], client: RestClient, creator_id: str, 
     taxonomy_state = {"tags": tags, "traditions": traditions}
     results: list[dict] = []
     for line, row in enumerate(rows, start=2):
-        plan = prepare_candidate(row, line, creator_id, existing, seen_csv)
+        plan = prepare_candidate(row, line, creator_id, existing, seen_csv, include_pending)
         if plan["status"] != "would_insert":
             results.append({key: value for key, value in plan.items() if key != "payload"})
             continue
@@ -317,6 +324,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV)
     parser.add_argument("--apply", action="store_true", help="Write approved rows. Without this flag the importer is read-only.")
+    parser.add_argument("--include-pending", action="store_true",
+                        help="Also import pending rows as unverified, to review in the admin dashboard. Rejected rows are still skipped.")
     args = parser.parse_args()
     try:
         rows = read_csv(args.csv)
@@ -335,7 +344,7 @@ def main() -> int:
         return 2
     try:
         client = RestClient(base_url, service_key)
-        results = run_import(rows, client, creator_id, args.apply)
+        results = run_import(rows, client, creator_id, args.apply, args.include_pending)
     except Exception as exc:
         print(f"Importer preflight failed ({type(exc).__name__}); no further rows were processed.", file=sys.stderr)
         return 1

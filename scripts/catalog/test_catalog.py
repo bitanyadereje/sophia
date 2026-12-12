@@ -137,6 +137,22 @@ class CatalogWorkflowTests(unittest.TestCase):
         self.assertNotIn("external_work_id", approved["payload"])
         self.assertNotIn("codexLabel", approved["payload"])
 
+    def test_include_pending_imports_pending_but_still_skips_rejected(self):
+        existing, seen = set(), set()
+        pending = importer.prepare_candidate(row(approval_status="pending", language=""), 2, CREATOR,
+                                             existing, seen, include_pending=True)
+        rejected = importer.prepare_candidate(row(approval_status="rejected", title="Other"), 3, CREATOR,
+                                              existing, seen, include_pending=True)
+        self.assertEqual(pending["status"], "would_insert")
+        self.assertEqual(pending["payload"]["verification_status"], "unverified")
+        self.assertNotIn("language", pending["payload"])  # blank -> database default
+        self.assertEqual(rejected["status"], "skipped_rejected")
+
+    def test_approved_row_still_needs_a_reviewed_language(self):
+        plan = importer.prepare_candidate(row(approval_status="approved", language=""), 2, CREATOR,
+                                          set(), set(), include_pending=True)
+        self.assertEqual(plan["status"], "failed_validation")
+
     def test_normalized_duplicate_is_skipped(self):
         existing = {importer.book_key("Confessions!", "Augustine of Hippo")}
         plan = importer.prepare_candidate(row(approval_status="approved"), 2, CREATOR, existing, set())
