@@ -630,7 +630,7 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, isLoading = f
                 ))}
               </div>
 
-              <div className="divide-y divide-theme">
+              <div className="divide-y divide-theme max-h-[68vh] overflow-y-auto">
                 {queueItems.length === 0 ? (
                   <div className="p-12 text-center space-y-2">
                     <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
