@@ -316,6 +316,7 @@ def run_import(rows: list[dict[str, str]], client: RestClient, creator_id: str, 
             except Exception as exc:  # Keep other approved rows reportable; never compensate with destructive writes.
                 plan["status"] = "failed_write"
                 plan["reason"] = f"{type(exc).__name__}; inspect the database before rerunning this row."
+            print(f"[row {line}/{len(rows) + 1}] {plan['status']}: {plan['title'][:70]}", file=sys.stderr, flush=True)
         results.append({key: value for key, value in plan.items() if key != "payload"})
     return results
 
@@ -342,12 +343,14 @@ def main() -> int:
     if not base_url.startswith("https://"):
         print("SUPABASE_URL must use HTTPS; no database action was performed.", file=sys.stderr)
         return 2
+    print(f"Starting {'import' if args.apply else 'dry run'} of {len(rows)} CSV rows; checking the database...",
+          file=sys.stderr, flush=True)
     try:
         client = RestClient(base_url, service_key)
         results = run_import(rows, client, creator_id, args.apply, args.include_pending)
     except Exception as exc:
-        print(f"Importer preflight failed ({type(exc).__name__}); no further rows were processed.", file=sys.stderr)
-        return 1
+        print(f"Importer preflight failed ({type(exc).__name__}: {exc}); no rows were processed.", file=sys.stderr)
+        return 3
     counts = Counter(row["status"] for row in results)
     print(json.dumps({"mode": "apply" if args.apply else "dry-run", "counts": counts, "records": results},
                      ensure_ascii=False, indent=2))
