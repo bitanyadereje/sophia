@@ -325,6 +325,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV)
     parser.add_argument("--apply", action="store_true", help="Write approved rows. Without this flag the importer is read-only.")
+    parser.add_argument("--summary-only", action="store_true",
+                        help="Print only the counts, not every record.")
     parser.add_argument("--include-pending", action="store_true",
                         help="Also import pending rows as unverified, to review in the admin dashboard. Rejected rows are still skipped.")
     args = parser.parse_args()
@@ -352,8 +354,12 @@ def main() -> int:
         print(f"Importer preflight failed ({type(exc).__name__}: {exc}); no rows were processed.", file=sys.stderr)
         return 3
     counts = Counter(row["status"] for row in results)
-    print(json.dumps({"mode": "apply" if args.apply else "dry-run", "counts": counts, "records": results},
-                     ensure_ascii=False, indent=2))
+    report = {"mode": "apply" if args.apply else "dry-run", "counts": counts}
+    if not args.summary_only:
+        report["records"] = results
+    else:
+        report["problems"] = [row for row in results if row["status"].startswith("failed")][:20]
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 1 if any(status.startswith("failed") for status in counts) else 0
 
 
