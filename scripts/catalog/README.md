@@ -41,8 +41,21 @@ python scripts/catalog/import_books.py --apply
 
 Do not run that command as part of verification. The script processes approved rows serially, so a later run skips books already inserted by normalized title and author. There is no unique title/author constraint in the existing database; concurrent external book inserts can still race this check. A failed relationship write can leave a newly inserted book without all taxonomy links; the importer reports this and does not attempt destructive rollback. Inspect the row and database before any retry.
 
-## Existing trigger behavior
+## Alternative: review in the admin dashboard
 
-The database's `AFTER INSERT ON public.books` trigger runs for every inserted row, without checking `verification_status`. A real batch of N approved rows therefore creates N unmoderated root discussion threads, even though the books remain unverified. Discussion RLS makes unmoderated posts public, and the discussion list loads root posts without a book-verification join. These threads can reveal candidate titles and can occupy recent home-feed insight slots. The workflow does not disable or change this trigger.
+Instead of approving rows in the CSV, you can import every non-rejected row and review them in the app:
 
-The checked-in migrations have no book-verification admin UI/policy. `created_by` must therefore be a known admin profile to make new unverified rows visible to that owner; a separate trusted verification process is still needed before ordinary users can see them in the catalog.
+```powershell
+python scripts/catalog/import_books.py --include-pending          # dry run
+python scripts/catalog/import_books.py --include-pending --apply  # write
+```
+
+Pending rows are inserted as `unverified`, so ordinary users cannot see them. A pending row with a blank language gets the database default (`en`); correct it in the dashboard. Rows marked `rejected` in the CSV are still skipped, and rows without an author fail validation.
+
+Then open the Admin Dashboard's Review Queue. Edit each book if needed (language, cover, description), then approve or reject it. Approving publishes the book.
+
+## Trigger behavior
+
+The `books_create_thread` trigger (migration `20261128062851_book_status_rules.sql`) creates a book's root discussion thread only when the book is inserted as, or changed to, `verified`. Importing unverified books creates no threads; approving them in the dashboard does.
+
+`created_by` must be an admin profile so the imported unverified rows are owned by a catalog admin. Admins can read all books through the `Admins read books` policy.
