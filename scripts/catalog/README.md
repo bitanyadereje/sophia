@@ -54,6 +54,18 @@ Pending rows are inserted as `unverified`, so ordinary users cannot see them. A 
 
 Then open the Admin Dashboard's Review Queue. Edit each book if needed (language, cover, description), then approve or reject it. Approving publishes the book.
 
+## Removing an import
+
+To undo an import, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\catalog\run_remove.ps1
+```
+
+It asks for the secret key, previews, and deletes only after you type `yes`. It removes every book linked to a `collection-*` tag (only the importer creates those), then the `collection-*`/`topic-*` tags and the recently created traditions that nothing else uses. Books added through the app are not touched.
+
+Deleting a book also deletes its tag links, discussion threads, reviews, notes, library entries and reading-path stops (`ON DELETE CASCADE`). The script refuses to run if any imported book has reviews, notes, library entries or reading-path stops. There is no undo.
+
 ## Trigger behavior
 
 The `books_create_thread` trigger (migration `20261128062851_book_status_rules.sql`) creates a book's root discussion thread only when the book is inserted as, or changed to, `verified`. Importing unverified books creates no threads; approving them in the dashboard does.
