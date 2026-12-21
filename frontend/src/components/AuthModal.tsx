@@ -86,15 +86,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
+  // Supabase reports a bad email link in the query string or, with the default
+  // (implicit) flow, after the '#'. Check both.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const errorCode = params.get('error_code');
-    const errorDescription = params.get('error_description');
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const errorCode = query.get('error_code') ?? hash.get('error_code');
+    const errorDescription = query.get('error_description') ?? hash.get('error_description');
     if (!errorCode && !errorDescription) return;
     if (errorCode !== 'otp_expired' && errorCode !== 'access_denied' &&
         !/expired|invalid|confirmation|email/i.test(errorDescription ?? '')) return;
     setConfirmationError('This confirmation link is invalid or has expired. You can request a new link or sign in.');
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.hash}`);
+    const keepHash = hash.has('error_code') || hash.has('error') ? '' : window.location.hash;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${keepHash}`);
     onRequestOpen?.();
   }, []);
 
