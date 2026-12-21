@@ -3,6 +3,34 @@ import { BookOpen } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
 
+/** Turns a Supabase auth error into a short message the reader can act on. */
+const friendlyAuthError = (err: unknown, isAmharic: boolean, fallback: { en: string; am: string }): string => {
+  const e = err as { message?: string; status?: number } | null;
+  const message = (e?.message ?? '').toLowerCase();
+  const pick = (en: string, am: string) => (isAmharic ? am : en);
+  if (e?.status === 429 || message.includes('rate limit') || message.includes('too many')) {
+    return pick('Too many attempts. Please wait a few minutes and try again.',
+                'ብዙ ሙከራዎች ተደርገዋል። እባክዎ ጥቂት ደቂቃዎች ቆይተው እንደገና ይሞክሩ።');
+  }
+  if (message.includes('password') && /weak|at least|characters|short/.test(message)) {
+    return pick('Choose a stronger password: at least 8 characters.',
+                'ጠንካራ የይለፍ ቃል ይምረጡ፤ ቢያንስ 8 ፊደላት።');
+  }
+  if (message.includes('email') && /invalid|validate|format/.test(message)) {
+    return pick('That email address doesn’t look right. Check it and try again.',
+                'የኢሜይል አድራሻው ትክክል አይመስልም። አረጋግጠው እንደገና ይሞክሩ።');
+  }
+  if (message.includes('provider is not enabled') || message.includes('unsupported provider')) {
+    return pick('Google sign-in isn’t available right now. Use your email and password instead.',
+                'በGoogle መግባት አሁን አይሰራም። በኢሜይል እና በይለፍ ቃል ይግቡ።');
+  }
+  if (message.includes('fetch') || message.includes('network')) {
+    return pick('We couldn’t reach Sophia. Check your connection and try again.',
+                'ከሶፊያ ጋር መገናኘት አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።');
+  }
+  return pick(fallback.en, fallback.am);
+};
+
 interface AuthModalProps {
   isOpen: boolean;
   /** Which tab to show each time the modal opens. Defaults to 'signin'. */
@@ -163,8 +191,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ? 'የይለፍ ቃል መቀየሪያ ሊንክ ወደ ኢሜይልዎ ተልኳል።'
           : 'Password reset link sent to your email.'
       );
-    } catch (err: any) {
-      setError(err?.message || 'Could not send reset email');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'We couldn’t send a reset email. Please try again shortly.',
+        am: 'የይለፍ ቃል መቀየሪያ ኢሜይል መላክ አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።',
+      }));
     } finally {
       setResetLoading(false);
     }
@@ -200,7 +231,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
 
         if (signUpError) {
-          setError(signUpError.message);
+          setError(friendlyAuthError(signUpError, isAmharic, {
+            en: 'We couldn’t create your account. Please try again.',
+            am: 'መለያዎን መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+          }));
           return;
         }
 
@@ -248,8 +282,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onShowToast(isAmharic ? `እንኳን ደህና መጡ፣ ${displayName}!` : `Welcome back, ${displayName}!`);
         onClose();
       }
-    } catch (err: any) {
-      setError(err?.message || 'Something went wrong');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'Something went wrong. Please try again.',
+        am: 'ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።',
+      }));
     } finally {
       setLoading(false);
     }
@@ -268,11 +305,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       if (oauthError) {
-        setError(oauthError.message);
+        setError(friendlyAuthError(oauthError, isAmharic, {
+          en: 'We couldn’t start Google sign-in. Please try again.',
+          am: 'በGoogle መግባት መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+        }));
         setLoading(false);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Could not start Google sign-in');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'We couldn’t start Google sign-in. Please try again.',
+        am: 'በGoogle መግባት መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+      }));
       setLoading(false);
     }
   };
