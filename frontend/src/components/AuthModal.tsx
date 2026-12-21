@@ -204,6 +204,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return;
         }
 
+        // Supabase answers a sign-up for an existing account with a user that has
+        // no identities (and sends no email), so the account is not revealed.
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          switchMode('signin');
+          setError(
+            isAmharic
+              ? 'በዚህ ኢሜይል መለያ ቀድሞ ሊኖር ይችላል። ይግቡ፣ ወይም የይለፍ ቃልዎን ከረሱ “የይለፍ ቃል ረሱ?” የሚለውን ይጫኑ።'
+              : 'An account may already exist for this email. Sign in, or use “Forgot password?” if you don’t remember it.'
+          );
+          return;
+        }
+
         if (data.session) {
           setPendingEmail(null);
           onAuthenticated();
