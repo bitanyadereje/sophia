@@ -89,6 +89,7 @@ export const loadAllRepliesForThread = async (threadId: string): Promise<Questio
   const buildTree = (parentId: string): QuestionReply[] =>
     (byParent.get(parentId) ?? []).map((child) => ({
       id: child.id,
+      authorId: child.author_id,
       author: child.author?.name || 'Reader',
       authorAvatar: child.author?.avatar_url || '',
       timeAgo: new Date(child.created_at).toLocaleDateString(),
@@ -363,4 +364,17 @@ export const deleteDiscussionReply = async (replyId: string, userId: string): Pr
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('You do not have permission to delete this reply.');
+};
+// Admin only: hide a discussion or reply from everyone else, or show it again.
+// The database refuses this for non-admins (see admin_discussion_moderation.sql).
+export const setDiscussionPostHidden = async (postId: string, hidden: boolean): Promise<void> => {
+  const { data, error } = await supabase
+    .from('discussion_posts')
+    .update({ is_moderated: hidden })
+    .eq('id', postId)
+    .is('deleted_at', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('Only admins can hide or unhide posts.');
 };

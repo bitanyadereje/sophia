@@ -7,6 +7,7 @@ import {
   deleteDiscussionReply,
   getBookSeminarPostId,
   loadThreadRepliesWithAuthors,
+  setDiscussionPostHidden,
   toggleReplyLike,
   updateDiscussionReply,
 } from '../services/discussion.service';
@@ -74,6 +75,7 @@ interface SeminarCommentNodeProps {
   onToggleLike: (commentId: string, currentLiked: boolean) => Promise<void>;
   onSaveEdit: (commentId: string, newContent: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
+  onHide: (commentId: string) => Promise<void>;
 }
 
 const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
@@ -86,10 +88,13 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
   onToggleLike,
   onSaveEdit,
   onDelete,
+  onHide,
 }) => {
   const { isAmharic } = useLanguage();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmHide, setConfirmHide] = useState(false);
+  const [isHiding, setIsHiding] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(comment.content.join('\n\n'));
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -103,10 +108,9 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
 
   const isReplyingHere = activeReplyId === comment.id;
   const isDeleted = comment.author === '[deleted]';
-  const canManage =
-    !isDeleted &&
-    Boolean(currentUser?.id && currentUser?.name) &&
-    currentUser!.name.trim().toLowerCase() === comment.author.trim().toLowerCase();
+  const isOwner = Boolean(currentUser?.id) && comment.authorId === currentUser?.id;
+  const canManage = !isDeleted && isOwner;
+  const canHide = !isDeleted && !isOwner && currentUser?.role === 'admin';
 
   useEffect(() => {
     if (isEditing) {
@@ -149,9 +153,24 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
     setIsDeleting(true);
     try {
       await onDelete(comment.id);
+    } catch {
+      // The parent shows the error toast.
     } finally {
       setIsDeleting(false);
       setConfirmDelete(false);
+    }
+  };
+
+  const handleConfirmHide = async () => {
+    if (isHiding) return;
+    setIsHiding(true);
+    try {
+      await onHide(comment.id);
+    } catch {
+      // The parent shows the error toast.
+    } finally {
+      setIsHiding(false);
+      setConfirmHide(false);
     }
   };
 
@@ -359,6 +378,46 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
                     )}
                   </>
                 )}
+
+                {canHide && (
+                  <>
+                    <span className="text-theme-subtle/35 select-none">·</span>
+
+                    {!confirmHide ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHide(true)}
+                        aria-label={isAmharic ? 'ደብቅ' : 'Hide'}
+                        title={isAmharic ? 'ደብቅ (አስተዳዳሪ)' : 'Hide (admin)'}
+                        className="w-6 h-6 rounded-md inline-flex items-center justify-center text-theme-muted hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer opacity-60 sm:opacity-0 sm:group-hover/self:opacity-100 focus:opacity-100"
+                      >
+                        <span className="material-symbols-outlined text-[13.5px]">visibility_off</span>
+                      </button>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px]">
+                        <span className="text-amber-300/90">
+                          {isAmharic ? 'ይደበቅ?' : 'Hide from readers?'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isHiding}
+                          onClick={() => void handleConfirmHide()}
+                          className="font-semibold text-amber-500 hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {isHiding ? '...' : isAmharic ? 'አዎ' : 'Yes'}
+                        </button>
+                        <span className="text-theme-subtle">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmHide(false)}
+                          className="text-theme-muted hover:text-theme-main cursor-pointer"
+                        >
+                          {isAmharic ? 'አይ' : 'No'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </>
@@ -453,6 +512,7 @@ const SeminarCommentNode: React.FC<SeminarCommentNodeProps> = ({
                 onToggleLike={onToggleLike}
                 onSaveEdit={onSaveEdit}
                 onDelete={onDelete}
+                onHide={onHide}
               />
             ))}
           </div>
@@ -529,6 +589,7 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
           const isDeleted = Boolean(reply.deleted_at);
           return {
             id: reply.id,
+            authorId: reply.author_id ?? null,
             author: isDeleted ? '[deleted]' : reply.author?.name || 'Reader',
             role: 'Member',
             timeLocation: formatEditorialDate(reply.created_at),
@@ -626,6 +687,20 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
       return;
     }
     await deleteReplyMutation.mutateAsync(commentId);
+  };
+
+  // Admin only: hide a reflection from other readers (restorable from the
+  // Admin Dashboard). The database rejects this for anyone who is not an admin.
+  const handleHide = async (commentId: string) => {
+    if (currentUser?.role !== 'admin') return;
+    try {
+      await setDiscussionPostHidden(commentId, true);
+      await queryClient.invalidateQueries({ queryKey: threadKey });
+      onShowToast(isAmharic ? 'ምላሹ ተደብቋል' : 'Reflection hidden');
+    } catch (error: any) {
+      onShowToast(error?.message || 'Could not hide reflection.');
+      throw error;
+    }
   };
 
   const handleToggleLike = async (commentId: string, currentlyLiked: boolean) => {
@@ -915,6 +990,7 @@ export const ColloquiumView: React.FC<ColloquiumViewProps> = ({
                   onToggleLike={handleToggleLike}
                   onSaveEdit={handleSaveEdit}
                   onDelete={handleDelete}
+                  onHide={handleHide}
                 />
               ))}
             </div>
