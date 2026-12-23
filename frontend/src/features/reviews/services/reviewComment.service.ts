@@ -73,14 +73,16 @@ export const updateReviewComment = async (
   if (!data) throw new Error('You do not have permission to edit this comment.');
 };
 
-export const deleteReviewComment = async (commentId: string, userId: string): Promise<void> => {
-  const { data, error } = await supabase
-    .from('review_comments')
-    .delete()
-    .eq('id', commentId)
-    .eq('user_id', userId)
-    .select('id')
-    .maybeSingle();
+// Authors delete their own comments. Admins may delete any comment (the
+// database enforces this with an admin-only DELETE policy).
+export const deleteReviewComment = async (
+  commentId: string,
+  userId: string,
+  options: { asAdmin?: boolean } = {},
+): Promise<void> => {
+  let query = supabase.from('review_comments').delete().eq('id', commentId);
+  if (!options.asAdmin) query = query.eq('user_id', userId);
+  const { data, error } = await query.select('id').maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('You do not have permission to delete this comment.');
 };
