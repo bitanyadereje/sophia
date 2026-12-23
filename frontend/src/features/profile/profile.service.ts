@@ -142,7 +142,8 @@ export const loadProfileContributions = async (
     supabase
       .from('discussion_posts')
       .select('id', { count: 'exact', head: true })
-      .eq('author_id', userId),
+      .eq('author_id', userId)
+      .is('deleted_at', null),
     supabase
       .from('reading_paths')
       .select('id', { count: 'exact', head: true })
