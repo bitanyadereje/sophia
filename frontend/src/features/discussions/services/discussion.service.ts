@@ -305,12 +305,17 @@ export const updateDiscussion = async (
   return data as DiscussionPost;
 };
 
+// Posts are soft-deleted: the database has no DELETE policy for readers
+// (see rls_policies.sql), so a real DELETE silently affects no rows.
+const softDelete = () => ({ deleted_at: new Date().toISOString() });
+
 export const deleteDiscussion = async (postId: string, userId: string): Promise<void> => {
   const { data, error } = await supabase
     .from('discussion_posts')
-    .delete()
+    .update(softDelete())
     .eq('id', postId)
     .eq('author_id', userId)
+    .is('deleted_at', null)
     .select('id')
     .maybeSingle();
   if (error) throw error;
@@ -350,9 +355,10 @@ export const updateDiscussionReply = async (
 export const deleteDiscussionReply = async (replyId: string, userId: string): Promise<void> => {
   const { data, error } = await supabase
     .from('discussion_posts')
-    .delete()
+    .update(softDelete())
     .eq('id', replyId)
     .eq('author_id', userId)
+    .is('deleted_at', null)
     .select('id')
     .maybeSingle();
   if (error) throw error;
