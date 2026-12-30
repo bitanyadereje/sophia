@@ -245,7 +245,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `sophia-marginalia-${new Date().toISOString().slice(0, 10)}.md`;
+      a.download = `Atrons-marginalia-${new Date().toISOString().slice(0, 10)}.md`;
       a.click();
       URL.revokeObjectURL(url);
       onShowToast(isAmharic ? 'ማስታወሻዎች በማርክዳውን ወርደዋል' : 'Marginalia exported as Markdown');

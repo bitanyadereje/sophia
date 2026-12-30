@@ -573,7 +573,7 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, isLoading = f
           onClick={onExit}
           className="self-start sm:self-center inline-flex items-center justify-center gap-1.5 rounded-xl border border-theme px-4 py-2.5 text-sm font-semibold text-theme-main hover:bg-theme-subtle transition-colors"
         >
-          Return to Sophia
+          Return to Atrons
         </button>
       </header>
 
@@ -2150,7 +2150,7 @@ const AddAdminModal = ({
         </button>
       </div>
       <p className="text-xs text-theme-muted mb-4">
-        Enter the Sophia username of an existing user to promote their profile role to{' '}
+        Enter the Atrons username of an existing user to promote their profile role to{' '}
         <code className="font-mono text-theme-accent">admin</code>.
       </p>
       <label className="block text-xs text-theme-muted">

@@ -32,7 +32,7 @@ import { AdminDashboard } from './features/admin';
 import { loadUserLibrary } from './features/library/library.service';
 import { loadActiveUserPath } from './features/reading-paths/path.service';
 
-const THEME_STORAGE_KEY = 'sophia_theme';
+const THEME_STORAGE_KEY = 'Atrons_theme';
 
 const SCREEN_PATHS: Partial<Record<ScreenId, string>> = {
   home: '/',

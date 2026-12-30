@@ -215,7 +215,7 @@ export const ReviewsView: React.FC<ReviewsViewProps> = ({
   const headlineRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Multi-session drafts state (persisted per user in localStorage)
-  const draftsStorageKey = authUserId ? `sophia_review_drafts_${authUserId}` : null;
+  const draftsStorageKey = authUserId ? `Atrons_review_drafts_${authUserId}` : null;
   const [drafts, setDrafts] = useState<ReviewDraft[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');

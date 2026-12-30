@@ -282,7 +282,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
             <div>
               <h2 id="auth-modal-title" className="font-serif text-lg font-semibold text-theme-main">
-                {isAmharic ? 'ሶፊያ' : 'Sophia'}
+                {isAmharic ? 'አትሮንስ' : 'Atrons'}
               </h2>
               <span className="text-[11px] text-theme-muted block -mt-0.5">
                 {isAmharic ? 'የአባላት መግቢያ' : 'Member Portal'}

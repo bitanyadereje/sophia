@@ -399,7 +399,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
           <div className="flex flex-col">
             <span className={`font-serif text-base sm:text-lg font-bold leading-none tracking-tight ${getBrandTitleColor()}`}>
-              {t('brand.title', isAmharic ? 'ሶፊያ' : 'Sophia')}
+              {t('brand.title', isAmharic ? 'ሶፊያ' : 'Atrons')}
             </span>
             <span className={`text-[10px] hidden sm:block mt-0.5 tracking-tight ${getBrandSubtitleClasses()}`}>
               {t('brand.subtitle', isAmharic ? 'ታሪካዊ ቤተ-መጻሕፍት' : 'Historical Library')}
@@ -707,7 +707,7 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <span className="material-symbols-outlined text-[18px]">login</span>
-                    <span className="text-xs font-serif font-bold">{isAmharic ? 'ወደ ሶፊያ ግባ' : 'Sign In to Sophia'}</span>
+                    <span className="text-xs font-serif font-bold">{isAmharic ? 'ወደ ሶፊያ ግባ' : 'Sign In to Atrons'}</span>
                   </div>
                   <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
                 </button>
