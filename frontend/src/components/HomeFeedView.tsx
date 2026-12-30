@@ -153,7 +153,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const queryClient = useQueryClient();
   const currentUserId = userId ?? user.id;
 
-  const seenKey = `sophia-home-seen-${currentUserId || 'guest'}`;
+  const seenKey = `Atrons-home-seen-${currentUserId || 'guest'}`;
   const [lastSeen] = useState(() => {
     try {
       return Number(localStorage.getItem(seenKey)) || Date.now() - 7 * 86400000;

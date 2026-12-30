@@ -119,7 +119,7 @@ export const grantAdminRoleByUsername = async (usernameInput: string): Promise<A
 
   if (lookupError) throw lookupError;
   if (!existing) {
-    throw new Error(`No Sophia profile found with username “@${cleanUsername}”.`);
+    throw new Error(`No Atrons profile found with username “@${cleanUsername}”.`);
   }
   if (existing.role === 'admin') {
     throw new Error(`@${existing.username} already has the administrator role.`);

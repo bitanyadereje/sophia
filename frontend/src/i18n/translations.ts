@@ -187,7 +187,7 @@ export interface Translations {
 export const translations: Record<Language, Translations> = {
   en: {
     // Brand & General
-    'brand.title': 'Sophia',
+    'brand.title': 'Atrons',
     'brand.subtitle': 'Historical Library',
     'brand.tagline': 'A digital haven for contemplative reading and classical inquiry.',
 
@@ -207,7 +207,7 @@ export const translations: Record<Language, Translations> = {
     'nav.menu': 'Menu',
     'nav.close': 'Close',
     'nav.sanctuary': 'Home',
-    'nav.scriptoriumPaths': 'Sophia Paths',
+    'nav.scriptoriumPaths': 'Atrons Paths',
 
     // Header & Search
     'header.searchPlaceholder': 'Search Catalog and Texts (Press / or tap)',
@@ -271,7 +271,7 @@ export const translations: Record<Language, Translations> = {
     'saved.location': 'Book / Chapter location',
 
     // Home Feed
-    'home.welcome': 'Welcome to Sophia',
+    'home.welcome': 'Welcome to Atrons',
     'home.subtitle': 'A digital haven for contemplative study, classical wisdom, and communal inquiry.',
     'home.dailyContemplation': 'Daily Contemplation',
     'home.todaysLectio': "Today's Lectio Divina",
@@ -340,7 +340,7 @@ export const translations: Record<Language, Translations> = {
     'paths.completed': 'Completed',
 
     // Profile
-    'profile.title': 'Reader Sophia Profile',
+    'profile.title': 'Reader Atrons Profile',
     'profile.annualGoal': 'Annual Reading Goal',
     'profile.booksRead': 'Books Read',
     'profile.notesRecorded': 'Notes Recorded',

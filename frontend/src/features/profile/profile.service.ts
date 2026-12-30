@@ -183,7 +183,7 @@ export const exportUserMarginaliaMarkdown = async (
   if (!data || data.length === 0) return null;
 
   const lines = [
-    `# Sophia Marginalia & Reading Notes`,
+    `# Atrons Marginalia & Reading Notes`,
     `Reader: ${readerName || 'Scholar'}`,
     `Exported: ${new Date().toLocaleDateString()}`,
     ``,

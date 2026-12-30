@@ -85,7 +85,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
             className="flex items-baseline gap-3 text-left cursor-pointer focus:outline-none"
           >
             <span className="font-display text-sm sm:text-base tracking-[0.26em] text-theme-gold uppercase font-semibold">
-              SOPHIA
+              Atrons
             </span>
             <span className="text-xs text-theme-subtle hidden sm:inline">
               Orthodox discussion and books
@@ -216,7 +216,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 Not sure what to read next?
               </h2>
               <p className="text-xs sm:text-sm text-theme-muted mt-3 leading-relaxed">
-                Follow a reading path: books in order, marked by difficulty, so you always know what comes next. Sophia is new and more paths are being added.
+                Follow a reading path: books in order, marked by difficulty, so you always know what comes next. Atrons is new and more paths are being added.
               </p>
             </div>
             <button
