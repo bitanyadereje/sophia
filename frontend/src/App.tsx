@@ -28,7 +28,7 @@ import { loadActiveUserPath } from './features/reading-paths/path.service';
 // Screens are loaded on first visit so the first page downloads less code.
 // After a new deploy, a tab that was already open asks for screen files that
 // no longer exist; reload once to pick up the new version instead of crashing.
-const RELOAD_FLAG = 'sophia_chunk_reload';
+const RELOAD_FLAG = 'atrons_chunk_reload';
 const named = <T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
   load: () => Promise<T>,
   name: K,

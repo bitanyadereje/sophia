@@ -25,8 +25,8 @@ const friendlyAuthError = (err: unknown, isAmharic: boolean, fallback: { en: str
                 'በGoogle መግባት አሁን አይሰራም። በኢሜይል እና በይለፍ ቃል ይግቡ።');
   }
   if (message.includes('fetch') || message.includes('network')) {
-    return pick('We couldn’t reach Sophia. Check your connection and try again.',
-                'ከሶፊያ ጋር መገናኘት አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።');
+    return pick('We couldn’t reach Atrons. Check your connection and try again.',
+                'ከአትሮንስ ጋር መገናኘት አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።');
   }
   return pick(fallback.en, fallback.am);
 };
@@ -515,9 +515,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <h3 className="text-sm font-semibold text-theme-main">{t('Check your email', 'ኢሜይልዎን ይመልከቱ')}</h3>
               <p className="text-xs text-theme-muted">
                 {isAmharic ? (
-                  <>ለ<strong className="text-theme-main">{pendingEmail}</strong> መለያ ፈጥረናል። ወደ ሶፊያ ለመግባት በኢሜይሉ ውስጥ ያለውን የማረጋገጫ ሊንክ ይጫኑ።</>
+                  <>ለ<strong className="text-theme-main">{pendingEmail}</strong> መለያ ፈጥረናል። ወደ አትሮንስ ለመግባት በኢሜይሉ ውስጥ ያለውን የማረጋገጫ ሊንክ ይጫኑ።</>
                 ) : (
-                  <>We created your account for <strong className="text-theme-main">{pendingEmail}</strong>. Click the confirmation link in the email to sign in to Sophia.</>
+                  <>We created your account for <strong className="text-theme-main">{pendingEmail}</strong>. Click the confirmation link in the email to sign in to Atrons.</>
                 )}
               </p>
               {resendMessage && <p className="text-xs text-green-700 dark:text-green-400">{resendMessage}</p>}
@@ -548,7 +548,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span>{isAmharic ? 'በመጫን ላይ...' : 'Loading...'}</span>
               </>
             ) : authMode === 'signin' ? (
-              isAmharic ? 'ወደ ሶፊያ ግባ' : 'Sign In to Sophia'
+              isAmharic ? 'ወደ አትሮንስ ግባ' : 'Sign In to Atrons'
             ) : isAmharic ? (
               'መለያ ፍጠር'
             ) : (
