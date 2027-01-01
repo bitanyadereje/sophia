@@ -342,7 +342,9 @@ export const ReviewDetailView: React.FC<ReviewDetailViewProps> = ({
       return;
     }
     try {
-      await deleteReviewComment(commentId, currentUser.id);
+      await deleteReviewComment(commentId, currentUser.id, {
+        asAdmin: currentUser.role === 'admin',
+      });
       await refreshComments();
       onShowToast(isAmharic ? 'አስተያየቱ ተሰርዟል።' : 'Comment deleted.');
     } catch (error) {

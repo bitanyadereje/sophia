@@ -238,6 +238,7 @@ export interface ExternalLibraryLink {
 
 export interface DialecticComment {
   id: string;
+  authorId?: string | null;
   author: string;
   role: string;
   timeLocation: string;
@@ -252,6 +253,7 @@ export interface DialecticComment {
 
 export interface QuestionReply {
   id: string;
+  authorId?: string | null;
   author: string;
   authorAvatar?: string;
   authorTitle?: string;
@@ -266,6 +268,7 @@ export interface QuestionReply {
 
 export interface Question {
   id: string;
+  authorId?: string | null;
   author: string;
   authorAvatar: string;
   timeAgo: string;

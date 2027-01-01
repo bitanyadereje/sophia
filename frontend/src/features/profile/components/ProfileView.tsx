@@ -97,6 +97,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           .from('discussion_posts')
           .select('id, content, parent_id, reply_count, created_at')
           .eq('author_id', user.id)
+          .is('deleted_at', null)
           .order('created_at', { ascending: false }),
         supabase
           .from('reading_paths')

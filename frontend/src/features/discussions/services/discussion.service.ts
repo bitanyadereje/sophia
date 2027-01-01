@@ -89,6 +89,7 @@ export const loadAllRepliesForThread = async (threadId: string): Promise<Questio
   const buildTree = (parentId: string): QuestionReply[] =>
     (byParent.get(parentId) ?? []).map((child) => ({
       id: child.id,
+      authorId: child.author_id,
       author: child.author?.name || 'Reader',
       authorAvatar: child.author?.avatar_url || '',
       timeAgo: new Date(child.created_at).toLocaleDateString(),
@@ -305,12 +306,17 @@ export const updateDiscussion = async (
   return data as DiscussionPost;
 };
 
+// Posts are soft-deleted: the database has no DELETE policy for readers
+// (see rls_policies.sql), so a real DELETE silently affects no rows.
+const softDelete = () => ({ deleted_at: new Date().toISOString() });
+
 export const deleteDiscussion = async (postId: string, userId: string): Promise<void> => {
   const { data, error } = await supabase
     .from('discussion_posts')
-    .delete()
+    .update(softDelete())
     .eq('id', postId)
     .eq('author_id', userId)
+    .is('deleted_at', null)
     .select('id')
     .maybeSingle();
   if (error) throw error;
@@ -350,11 +356,50 @@ export const updateDiscussionReply = async (
 export const deleteDiscussionReply = async (replyId: string, userId: string): Promise<void> => {
   const { data, error } = await supabase
     .from('discussion_posts')
-    .delete()
+    .update(softDelete())
     .eq('id', replyId)
     .eq('author_id', userId)
+    .is('deleted_at', null)
     .select('id')
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('You do not have permission to delete this reply.');
+};
+// Admin only: hide a discussion or reply from everyone else, or show it again.
+// The database refuses this for non-admins (see admin_discussion_moderation.sql).
+export const setDiscussionPostHidden = async (postId: string, hidden: boolean): Promise<void> => {
+  const { data, error } = await supabase
+    .from('discussion_posts')
+    .update({ is_moderated: hidden })
+    .eq('id', postId)
+    .is('deleted_at', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('Only admins can hide or unhide posts.');
+};
+
+export interface HiddenDiscussionPost {
+  id: string;
+  title: string | null;
+  content: string;
+  parent_id: string | null;
+  book_id: string | null;
+  created_at: string;
+  author: { name: string | null; username: string | null } | null;
+}
+
+// Admin only: hidden posts, newest first, for the moderation queue.
+export const loadHiddenDiscussionPosts = async (): Promise<HiddenDiscussionPost[]> => {
+  const { data, error } = await supabase
+    .from('discussion_posts')
+    .select(
+      'id, title, content, parent_id, book_id, created_at, author:profiles!discussion_posts_author_id_fkey(name, username)',
+    )
+    .eq('is_moderated', true)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as HiddenDiscussionPost[];
 };

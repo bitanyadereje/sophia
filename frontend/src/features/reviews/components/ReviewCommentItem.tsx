@@ -35,6 +35,7 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(comment.content);
   const isCurrentUser = comment.user_id === currentUser.id;
+  const isAdmin = currentUser.role === 'admin';
   const authorName =
     comment.author?.name?.trim() ||
     comment.author?.username?.trim() ||
@@ -133,28 +134,31 @@ export const ReviewCommentItem: React.FC<ReviewCommentItemProps> = ({
         >
           {isReplying ? (isAmharic ? 'ሰርዝ' : 'Cancel') : (isAmharic ? 'መልስ ስጥ' : 'Reply')}
         </button>
-        {isCurrentUser && (
+        {(isCurrentUser || isAdmin) && (
           <>
+            {isCurrentUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditDraft(comment.content);
+                  setIsEditing(true);
+                }}
+                className="font-medium hover:text-theme-main hover:underline transition-colors cursor-pointer"
+              >
+                {isAmharic ? 'አርትዕ' : 'Edit'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                setEditDraft(comment.content);
-                setIsEditing(true);
-              }}
-              className="font-medium hover:text-theme-main hover:underline transition-colors cursor-pointer"
-            >
-              {isAmharic ? 'አርትዕ' : 'Edit'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    isAmharic
-                      ? 'ይህን አስተያየት ከመልሶቹ ጋር ይሰርዙ?'
-                      : 'Delete this comment and its replies?',
-                  )
-                ) {
+                const message = isCurrentUser
+                  ? isAmharic
+                    ? 'ይህን አስተያየት ከመልሶቹ ጋር ይሰርዙ?'
+                    : 'Delete this comment and its replies?'
+                  : isAmharic
+                    ? `የ${authorName}ን አስተያየት ከመልሶቹ ጋር እንደ አስተዳዳሪ ይሰርዙ?`
+                    : `Delete ${authorName}'s comment and its replies as an admin?`;
+                if (window.confirm(message)) {
                   onDelete(comment.id);
                 }
               }}

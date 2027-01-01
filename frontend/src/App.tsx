@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, matchPath } from 'react-router-dom';
 import { ScreenId, UserProfile, Review, ThemeMode } from './types';
@@ -10,27 +10,67 @@ import { AuthModal } from './components/AuthModal';
 import { SetNewPasswordModal } from './components/SetNewPasswordModal';
 import { SignInPrompt } from './components/SignInPrompt';
 import { SearchModal } from './components/SearchModal';
-import { BookDetailView, BookDiscussionsDirectory, findOrCreateBook, loadBooks } from './features/books';
-import { ColloquiumView, DiscussionsView } from './features/discussions';
-import { PathsView } from './features/reading-paths';
+import { findOrCreateBook, loadBooks } from './features/books/book.service';
 import {
-  ReviewsView,
   createReview,
   deleteReview,
   loadReviewById,
   mapReviewMutationError,
-  ReviewDetailView,
   updateReview,
-} from './features/reviews';
-import { loadProfile, ProfileView, updateProfile, uploadAvatar } from './features/profile';
-import { SavedView } from './features/saved';
-import { NotesView } from './features/notes/components/NotesView';
+} from './features/reviews/review.service';
+import { loadProfile, updateProfile, uploadAvatar } from './features/profile/profile.service';
 import { loadNotes } from './features/notes/notes.service';
 import { supabase } from './lib/supabase';
 import { clearUserScopedCache } from '../src/lib/authCache';
-import { AdminDashboard } from './features/admin';
 import { loadUserLibrary } from './features/library/library.service';
 import { loadActiveUserPath } from './features/reading-paths/path.service';
+
+// Screens are loaded on first visit so the first page downloads less code.
+// After a new deploy, a tab that was already open asks for screen files that
+// no longer exist; reload once to pick up the new version instead of crashing.
+const RELOAD_FLAG = 'atrons_chunk_reload';
+const named = <T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
+  load: () => Promise<T>,
+  name: K,
+) =>
+  lazy(() =>
+    load().then(
+      (module) => {
+        sessionStorage.removeItem(RELOAD_FLAG);
+        return { default: module[name] };
+      },
+      (error) => {
+        if (!sessionStorage.getItem(RELOAD_FLAG)) {
+          sessionStorage.setItem(RELOAD_FLAG, '1');
+          window.location.reload();
+          return new Promise<never>(() => {});
+        }
+        throw error;
+      },
+    ),
+  );
+
+const AdminDashboard = named(() => import('./features/admin/components/AdminDashboard'), 'AdminDashboard');
+const BookDetailView = named(() => import('./features/books/components/BookDetailView'), 'BookDetailView');
+const BookDiscussionsDirectory = named(
+  () => import('./features/books/components/BookDiscussionsDirectory'),
+  'BookDiscussionsDirectory',
+);
+const ColloquiumView = named(() => import('./features/discussions/components/ColloquiumView'), 'ColloquiumView');
+const DiscussionsView = named(() => import('./features/discussions/components/DiscussionsView'), 'DiscussionsView');
+const PathsView = named(() => import('./features/reading-paths/components/PathsView'), 'PathsView');
+const ReviewsView = named(() => import('./features/reviews/components/ReviewsView'), 'ReviewsView');
+const ReviewDetailView = named(() => import('./features/reviews/components/ReviewDetailView'), 'ReviewDetailView');
+const ProfileView = named(() => import('./features/profile/components/ProfileView'), 'ProfileView');
+const SavedView = named(() => import('./features/saved/components/SavedView'), 'SavedView');
+const NotesView = named(() => import('./features/notes/components/NotesView'), 'NotesView');
+
+const ScreenLoader = () => (
+  <div className="flex-1 flex items-center justify-center py-24" role="status" aria-live="polite">
+    <span className="w-6 h-6 rounded-full border-2 border-[#c8a256]/30 border-t-[#c8a256] animate-spin" />
+    <span className="sr-only">Loading…</span>
+  </div>
+);
 
 const THEME_STORAGE_KEY = 'Atrons_theme';
 
@@ -315,7 +355,7 @@ export const App: React.FC = () => {
       showToast('Profile picture updated!');
     } catch (error: any) {
       console.error('Upload failed:', error);
-      showToast('Failed to upload image');
+      showToast(error?.message || 'Failed to upload image');
     }
   };
 
@@ -453,6 +493,7 @@ export const App: React.FC = () => {
       )}
 
       <main className={`flex-1 flex flex-col ${currentScreen === 'home' ? '' : 'page-typography'}`}>
+        <Suspense fallback={<ScreenLoader />}>
         {isAdminRoute ? (
           <AdminDashboard
             userId={authUserId}
@@ -683,6 +724,7 @@ export const App: React.FC = () => {
             )}
           </>
         )}
+        </Suspense>
       </main>
 
       {!isAdminRoute && !isGuestLanding && (

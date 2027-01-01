@@ -41,7 +41,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentScreen, onNavigate,
   const tabs: { id: ScreenId; label: string; icon: string }[] = [
     { id: 'home', label: isAmharic ? 'መነሻ' : 'Home', icon: 'temple_buddhist' },
     { id: 'discussions', label: isAmharic ? 'ውይይቶች' : 'Discussions', icon: 'forum' },
-    { id: 'paths', label: isAmharic ? 'የሶፊያ መንገዶች' : 'Atrons paths', icon: 'alt_route' },
+    { id: 'paths', label: isAmharic ? 'የአትሮንስ መንገዶች' : 'Atrons paths', icon: 'alt_route' },
     { id: 'profile', label: isAmharic ? 'መገለጫ' : 'Profile', icon: 'person' },
   ];
 

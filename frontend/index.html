@@ -1,38 +1,34 @@
 <!doctype html>
-<html lang="en" class="h-full">
+<html lang="en" class="h-full" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Sophia</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Atrons</title>
     <meta name="description" content="A digital haven for communal reading and contemplative study of patristic, monastic, and philosophical treatises." />
-    <meta property="og:title" content="Sophia" />
+    <meta property="og:title" content="Atrons" />
     <meta property="og:description" content="A digital haven for communal reading and contemplative study of patristic, monastic, and philosophical treatises." />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Apply the saved theme before the first paint so the page does not
+      // flash in the wrong colours. Key and default must match App.tsx.
+      (function () {
+        var theme = 'dark';
+        try {
+          theme = localStorage.getItem('Atrons_theme') || theme;
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', theme);
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500;1,600;1,700&family=Inter:wght@300;400;500;600;700&family=Noto+Serif+Ethiopic:wght@400;500;600;700;800&family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
   </head>
   <body class="min-h-full font-sans antialiased">
+    <noscript>Atrons needs JavaScript to run. Please enable it and reload the page.</noscript>
     <div id="root"></div>
-    <html lang="en" data-theme="cream"> <!-- fallback if JavaScript is off -->
-<head>
-  <script>
-    (function () {
-      var theme = 'cream';
-      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      try {
-        var saved = localStorage.getItem('sophia-theme'); // placeholder, see below
-        theme = saved || (prefersDark ? 'dark' : 'cream');
-      } catch (e) {
-        theme = prefersDark ? 'dark' : 'cream';
-      }
-      document.documentElement.setAttribute('data-theme', theme);
-    })();
-  </script>
-
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

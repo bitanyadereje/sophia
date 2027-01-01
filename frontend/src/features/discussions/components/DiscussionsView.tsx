@@ -13,6 +13,7 @@ import {
   loadDiscussionTags,
   loadDiscussionsWithAuthors,
   loadThreadRepliesWithAuthors,
+  setDiscussionPostHidden,
   togglePostLike,
   toggleReplyLike,
   updateDiscussion,
@@ -107,6 +108,7 @@ interface NestedCommentItemProps {
   onToggleLike: (replyId: string, currentlyLiked: boolean) => void;
   onEditReply: (replyId: string, content: string) => Promise<void>;
   onDeleteReply: (replyId: string) => Promise<void>;
+  onHideReply: (replyId: string) => Promise<void>;
   inlineReplyingId: string | null;
   onSetInlineReplyingId: (id: string | null) => void;
   onSubmitReply: (parentId: string, replyToAuthor: string, text: string) => void;
@@ -120,6 +122,7 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
   onToggleLike,
   onEditReply,
   onDeleteReply,
+  onHideReply,
   inlineReplyingId,
   onSetInlineReplyingId,
   onSubmitReply,
@@ -130,14 +133,14 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
   const [editDraft, setEditDraft] = useState(comment.text);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmHide, setConfirmHide] = useState(false);
 
   const inlineInputRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isReplyingHere = inlineReplyingId === comment.id;
-  const isCommentOwner =
-    !!currentUser?.name &&
-    currentUser.name.trim().toLowerCase() === comment.author.trim().toLowerCase();
+  const isCommentOwner = !!currentUser?.id && comment.authorId === currentUser.id;
+  const isAdmin = currentUser?.role === 'admin';
   const isThreadAuthor =
     !!postAuthorName &&
     postAuthorName.trim().toLowerCase() === comment.author.trim().toLowerCase();
@@ -155,6 +158,7 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
         setConfirmDelete(false);
+        setConfirmHide(false);
       }
     };
     if (menuOpen) document.addEventListener('mousedown', handleOutsideClick);
@@ -219,13 +223,14 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
           )}
         </div>
 
-        {isCommentOwner && !isEditing && (
+        {(isCommentOwner || isAdmin) && !isEditing && (
           <div ref={menuRef} className="relative">
             <button
               type="button"
               onClick={() => {
                 setMenuOpen((prev) => !prev);
                 setConfirmDelete(false);
+                setConfirmHide(false);
               }}
               aria-label="Comment options"
               className="w-7 h-7 rounded-full flex items-center justify-center text-theme-muted hover:text-theme-main hover:bg-theme-subtle transition-colors cursor-pointer"
@@ -235,29 +240,71 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
 
             {menuOpen && (
               <div className="absolute right-0 top-8 z-30 w-44 rounded-xl bg-theme-surface border border-stone-500/25 shadow-2xl py-1.5 text-xs font-sans">
-                {!confirmDelete ? (
+                {confirmHide ? (
+                  <div className="px-3.5 py-2 space-y-2">
+                    <p className="text-[11px] text-theme-muted leading-snug">
+                      {isAmharic
+                        ? 'ይህ አስተያየት ከሌሎች አንባቢዎች ይደበቃል። ከአስተዳዳሪ ገጽ መመለስ ይቻላል።'
+                        : 'Hide this reflection from other readers? You can restore it from the Admin Dashboard.'}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setConfirmHide(false);
+                          void onHideReply(comment.id);
+                        }}
+                        className="flex-1 py-1 px-2 rounded bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+                      >
+                        {isAmharic ? 'ደብቅ' : 'Hide'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHide(false)}
+                        className="flex-1 py-1 px-2 rounded bg-theme-subtle text-theme-main hover:opacity-80 cursor-pointer"
+                      >
+                        {isAmharic ? 'ተው' : 'Cancel'}
+                      </button>
+                    </div>
+                  </div>
+                ) : !confirmDelete ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditDraft(comment.text);
-                        setIsEditing(true);
-                        onSetInlineReplyingId(null);
-                        setMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-theme-main hover:bg-theme-subtle flex items-center gap-2 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[15px]">edit</span>
-                      <span>{isAmharic ? 'አስተካክል' : 'Edit reflection'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(true)}
-                      className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[15px]">delete</span>
-                      <span>{isAmharic ? 'አጥፋ' : 'Delete reflection'}</span>
-                    </button>
+                    {isAdmin && !isCommentOwner && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHide(true)}
+                        className="w-full px-3.5 py-2 text-left text-amber-500 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">visibility_off</span>
+                        <span>{isAmharic ? 'ደብቅ' : 'Hide reflection'}</span>
+                      </button>
+                    )}
+                    {isCommentOwner && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditDraft(comment.text);
+                            setIsEditing(true);
+                            onSetInlineReplyingId(null);
+                            setMenuOpen(false);
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-theme-main hover:bg-theme-subtle flex items-center gap-2 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">edit</span>
+                          <span>{isAmharic ? 'አስተካክል' : 'Edit reflection'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(true)}
+                          className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">delete</span>
+                          <span>{isAmharic ? 'አጥፋ' : 'Delete reflection'}</span>
+                        </button>
+                      </>
+                    )}
                   </>
                 ) : (
                   <div className="px-3.5 py-2 space-y-2">
@@ -399,6 +446,7 @@ const NestedCommentItem: React.FC<NestedCommentItemProps> = ({
               onToggleLike={onToggleLike}
               onEditReply={onEditReply}
               onDeleteReply={onDeleteReply}
+              onHideReply={onHideReply}
               inlineReplyingId={inlineReplyingId}
               onSetInlineReplyingId={onSetInlineReplyingId}
               onSubmitReply={onSubmitReply}
@@ -440,6 +488,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
   const [composerOpen, setComposerOpen] = useState(false);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [confirmThreadDelete, setConfirmThreadDelete] = useState(false);
+  const [confirmThreadHide, setConfirmThreadHide] = useState(false);
   const threadMenuRef = useRef<HTMLDivElement>(null);
 
   const [likedQuestions, setLikedQuestions] = useState<Record<string, boolean>>({});
@@ -456,6 +505,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
       return {
         id: post.id,
+        authorId: post.author_id ?? null,
         author: name,
         authorAvatar: avatar,
         timeAgo: formatEditorialDate(post.created_at),
@@ -587,6 +637,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       if (threadMenuRef.current && !threadMenuRef.current.contains(event.target as Node)) {
         setThreadMenuOpen(false);
         setConfirmThreadDelete(false);
+        setConfirmThreadHide(false);
       }
     };
     if (threadMenuOpen) document.addEventListener('mousedown', handleOutsideClick);
@@ -626,6 +677,26 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
       onShowToast('Failed to delete reply. Restored.');
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: threadKey }),
+  });
+
+  // Admin moderation: a hidden post disappears for everyone except its author
+  // and admins. A database trigger fixes the reply counts, so refetch after.
+  const hidePostMutation = useMutation({
+    mutationFn: (postId: string) => setDiscussionPostHidden(postId, true),
+    onMutate: async (postId) => {
+      await queryClient.cancelQueries({ queryKey: discussionsKey });
+      const previous = queryClient.getQueryData(discussionsKey);
+      updateFeed((q) => (q.id === postId ? null : q));
+      return { previous };
+    },
+    onError: (error: any, _id, context) => {
+      if (context?.previous) queryClient.setQueryData(discussionsKey, context.previous);
+      onShowToast(error?.message || 'Could not hide the post.');
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: threadKey });
+      void queryClient.invalidateQueries({ queryKey: discussionsKey });
+    },
   });
 
   const [inlineReplyingId, setInlineReplyingId] = useState<string | null>(null);
@@ -736,6 +807,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
         return {
           id: reply.id,
+          authorId: reply.author_id ?? null,
           author: name,
           authorAvatar: avatar,
           timeAgo: formatEditorialDate(reply.created_at),
@@ -800,10 +872,8 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     return [...sameTopic, ...otherTopics].slice(0, 3);
   }, [activeQuestion, questions]);
 
-  const isAuthor = (q: Question) => {
-    if (!currentUser?.name || !q.author) return false;
-    return q.author.trim().toLowerCase() === currentUser.name.trim().toLowerCase();
-  };
+  const isAuthor = (q: Question) => !!currentUser?.id && q.authorId === currentUser.id;
+  const isAdmin = currentUser?.role === 'admin';
 
   const handleOpenThread = (id: string) => {
     navigate(`/discussions/${id}`, { state: { fromList: !activeThreadId } });
@@ -903,6 +973,27 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
     onShowToast('Reply deleted');
     try {
       await deleteReplyMutation.mutateAsync(replyId);
+    } catch {
+      // Handled by mutation
+    }
+  };
+
+  const handleHideNestedReply = async (replyId: string) => {
+    if (!isAdmin) return;
+    try {
+      await hidePostMutation.mutateAsync(replyId);
+      onShowToast(isAmharic ? 'አስተያየቱ ተደብቋል' : 'Reflection hidden');
+    } catch {
+      // Handled by mutation
+    }
+  };
+
+  const handleHideQuestion = async (id: string) => {
+    if (!isAdmin) return;
+    if (activeThreadId === id) handleBackToFeed();
+    try {
+      await hidePostMutation.mutateAsync(id);
+      onShowToast(isAmharic ? 'ውይይቱ ተደብቋል' : 'Discussion hidden');
     } catch {
       // Handled by mutation
     }
@@ -1169,13 +1260,14 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                     </span>
                   </button>
 
-                  {isAuthor(activeQuestion) && (
+                  {(isAuthor(activeQuestion) || isAdmin) && (
                     <div ref={threadMenuRef} className="relative">
                       <button
                         type="button"
                         onClick={() => {
                           setThreadMenuOpen((prev) => !prev);
                           setConfirmThreadDelete(false);
+                          setConfirmThreadHide(false);
                         }}
                         aria-label="Discussion options"
                         className="w-8 h-8 rounded-full flex items-center justify-center text-theme-muted hover:text-theme-main hover:bg-theme-subtle transition-colors cursor-pointer"
@@ -1185,27 +1277,71 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
 
                       {threadMenuOpen && (
                         <div className="absolute right-0 top-9 z-30 w-48 rounded-xl bg-theme-surface border border-stone-500/25 shadow-2xl py-1.5 text-xs font-sans">
-                          {!confirmThreadDelete ? (
+                          {confirmThreadHide ? (
+                            <div className="px-3.5 py-2 space-y-2">
+                              <p className="text-[11px] text-theme-muted leading-snug">
+                                {isAmharic
+                                  ? 'ይህ ውይይት ከሌሎች አንባቢዎች ይደበቃል። ከአስተዳዳሪ ገጽ መመለስ ይቻላል።'
+                                  : 'Hide this discussion from other readers? You can restore it from the Admin Dashboard.'}
+                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setThreadMenuOpen(false);
+                                    setConfirmThreadHide(false);
+                                    void handleHideQuestion(activeQuestion.id);
+                                  }}
+                                  className="flex-1 py-1 px-2 rounded bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+                                >
+                                  {isAmharic ? 'ደብቅ' : 'Hide'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmThreadHide(false)}
+                                  className="flex-1 py-1 px-2 rounded bg-theme-subtle text-theme-main hover:opacity-80 cursor-pointer"
+                                >
+                                  {isAmharic ? 'ተው' : 'Cancel'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : !confirmThreadDelete ? (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setThreadMenuOpen(false);
-                                  handleOpenEditQuestion(activeQuestion);
-                                }}
-                                className="w-full px-3.5 py-2 text-left text-theme-main hover:bg-theme-subtle flex items-center gap-2 cursor-pointer"
-                              >
-                                <span className="material-symbols-outlined text-[15px]">edit</span>
-                                <span>{isAmharic ? 'ጥያቄ አስተካክል' : 'Edit discussion'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmThreadDelete(true)}
-                                className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 cursor-pointer"
-                              >
-                                <span className="material-symbols-outlined text-[15px]">delete</span>
-                                <span>{isAmharic ? 'ጥያቄ አጥፋ' : 'Delete discussion'}</span>
-                              </button>
+                              {isAdmin && !isAuthor(activeQuestion) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmThreadHide(true)}
+                                  className="w-full px-3.5 py-2 text-left text-amber-500 hover:bg-amber-500/10 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-[15px]">
+                                    visibility_off
+                                  </span>
+                                  <span>{isAmharic ? 'ውይይቱን ደብቅ' : 'Hide discussion'}</span>
+                                </button>
+                              )}
+                              {isAuthor(activeQuestion) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setThreadMenuOpen(false);
+                                      handleOpenEditQuestion(activeQuestion);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left text-theme-main hover:bg-theme-subtle flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-[15px]">edit</span>
+                                    <span>{isAmharic ? 'ጥያቄ አስተካክል' : 'Edit discussion'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmThreadDelete(true)}
+                                    className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-[15px]">delete</span>
+                                    <span>{isAmharic ? 'ጥያቄ አጥፋ' : 'Delete discussion'}</span>
+                                  </button>
+                                </>
+                              )}
                             </>
                           ) : (
                             <div className="px-3.5 py-2 space-y-2">
@@ -1467,6 +1603,7 @@ export const DiscussionsView: React.FC<DiscussionsViewProps> = ({
                         onToggleLike={handleToggleReplyLike}
                         onEditReply={handleEditNestedReply}
                         onDeleteReply={handleDeleteNestedReply}
+                        onHideReply={handleHideNestedReply}
                         inlineReplyingId={inlineReplyingId}
                         onSetInlineReplyingId={setInlineReplyingId}
                         onSubmitReply={handleDirectNestedReply}

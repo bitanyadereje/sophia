@@ -340,7 +340,7 @@ export const translations: Record<Language, Translations> = {
     'paths.completed': 'Completed',
 
     // Profile
-    'profile.title': 'Reader Atrons Profile',
+    'profile.title': 'Reader Profile',
     'profile.annualGoal': 'Annual Reading Goal',
     'profile.booksRead': 'Books Read',
     'profile.notesRecorded': 'Notes Recorded',
@@ -371,7 +371,7 @@ export const translations: Record<Language, Translations> = {
 
   am: {
     // Brand & General
-    'brand.title': 'ሶፊያ',
+    'brand.title': 'አትሮንስ',
     'brand.subtitle': 'ታሪካዊ ቤተ-መጻሕፍት',
     'brand.tagline': 'ለጥንታዊ መንፈሳዊ ጥናት፣ ለማሰላሰል እና ለምሁራዊ ውይይት የተዘጋጀ ዲጂታል ቤተ-መጻሕፍት።',
 
@@ -391,7 +391,7 @@ export const translations: Record<Language, Translations> = {
     'nav.menu': 'ምናሌ',
     'nav.close': 'ዝጋ',
     'nav.sanctuary': 'መነሻ',
-    'nav.scriptoriumPaths': 'የሶፊያ መንገዶች',
+    'nav.scriptoriumPaths': 'የአትሮንስ መንገዶች',
 
     // Header & Search
     'header.searchPlaceholder': 'ካታሎግ እና ጽሑፎችን ፈልግ (/ ወይም መታ ያድርጉ)',
@@ -455,7 +455,7 @@ export const translations: Record<Language, Translations> = {
     'saved.location': 'የመጽሐፍ / ምዕራፍ ስፍራ',
 
     // Home Feed
-    'home.welcome': 'እንኳን ወደ ሶፊያ በደህና መጡ',
+    'home.welcome': 'እንኳን ወደ አትሮንስ በደህና መጡ',
     'home.subtitle': 'ለጥንታዊ ጥበብ፣ ለማሰላሰል እና ለማህበረሰብ ጥናት የተዘጋጀ መንፈሳዊ ቤተ-መጻሕፍት።',
     'home.dailyContemplation': 'የዕለቱ ማሰላሰያ',
     'home.todaysLectio': 'የዕለቱ መንፈሳዊ ንባብ',
@@ -524,7 +524,7 @@ export const translations: Record<Language, Translations> = {
     'paths.completed': 'ተጠናቋል',
 
     // Profile
-    'profile.title': 'የአንባቢ ሶፊያ መገለጫ',
+    'profile.title': 'የአንባቢ መገለጫ',
     'profile.annualGoal': 'ዓመታዊ የንባብ ግብ',
     'profile.booksRead': 'የተነበቡ መጻሕፍት',
     'profile.notesRecorded': 'የተመዘገቡ ማስታወሻዎች',

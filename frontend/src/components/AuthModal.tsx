@@ -3,6 +3,34 @@ import { BookOpen } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
 
+/** Turns a Supabase auth error into a short message the reader can act on. */
+const friendlyAuthError = (err: unknown, isAmharic: boolean, fallback: { en: string; am: string }): string => {
+  const e = err as { message?: string; status?: number } | null;
+  const message = (e?.message ?? '').toLowerCase();
+  const pick = (en: string, am: string) => (isAmharic ? am : en);
+  if (e?.status === 429 || message.includes('rate limit') || message.includes('too many')) {
+    return pick('Too many attempts. Please wait a few minutes and try again.',
+                'ብዙ ሙከራዎች ተደርገዋል። እባክዎ ጥቂት ደቂቃዎች ቆይተው እንደገና ይሞክሩ።');
+  }
+  if (message.includes('password') && /weak|at least|characters|short/.test(message)) {
+    return pick('Choose a stronger password: at least 8 characters.',
+                'ጠንካራ የይለፍ ቃል ይምረጡ፤ ቢያንስ 8 ፊደላት።');
+  }
+  if (message.includes('email') && /invalid|validate|format/.test(message)) {
+    return pick('That email address doesn’t look right. Check it and try again.',
+                'የኢሜይል አድራሻው ትክክል አይመስልም። አረጋግጠው እንደገና ይሞክሩ።');
+  }
+  if (message.includes('provider is not enabled') || message.includes('unsupported provider')) {
+    return pick('Google sign-in isn’t available right now. Use your email and password instead.',
+                'በGoogle መግባት አሁን አይሰራም። በኢሜይል እና በይለፍ ቃል ይግቡ።');
+  }
+  if (message.includes('fetch') || message.includes('network')) {
+    return pick('We couldn’t reach Atrons. Check your connection and try again.',
+                'ከአትሮንስ ጋር መገናኘት አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።');
+  }
+  return pick(fallback.en, fallback.am);
+};
+
 interface AuthModalProps {
   isOpen: boolean;
   /** Which tab to show each time the modal opens. Defaults to 'signin'. */
@@ -23,6 +51,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onShowToast,
 }) => {
   const { isAmharic } = useLanguage();
+  const t = (en: string, am: string) => (isAmharic ? am : en);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -86,15 +115,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
+  // Supabase reports a bad email link in the query string or, with the default
+  // (implicit) flow, after the '#'. Check both.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const errorCode = params.get('error_code');
-    const errorDescription = params.get('error_description');
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const errorCode = query.get('error_code') ?? hash.get('error_code');
+    const errorDescription = query.get('error_description') ?? hash.get('error_description');
     if (!errorCode && !errorDescription) return;
     if (errorCode !== 'otp_expired' && errorCode !== 'access_denied' &&
         !/expired|invalid|confirmation|email/i.test(errorDescription ?? '')) return;
-    setConfirmationError('This confirmation link is invalid or has expired. You can request a new link or sign in.');
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.hash}`);
+    setConfirmationError('expired'); // text is chosen at render time, in the current language
+    const keepHash = hash.has('error_code') || hash.has('error') ? '' : window.location.hash;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${keepHash}`);
     onRequestOpen?.();
   }, []);
 
@@ -108,7 +141,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleResendConfirmation = async () => {
     const targetEmail = (pendingEmail ?? email).trim();
     if (!targetEmail) {
-      setError('Enter your email address to request a confirmation link.');
+      setError(t('Enter your email address to request a confirmation link.',
+                 'የማረጋገጫ ሊንክ ለመጠየቅ ኢሜይልዎን ያስገቡ።'));
       setPendingEmail(null);
       return;
     }
@@ -123,13 +157,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (resendError) {
         const message = resendError.message.toLowerCase();
         setError(resendError.status === 429 || message.includes('rate') || message.includes('too many')
-          ? 'Please wait a few minutes before requesting another confirmation email.'
-          : 'We could not send a confirmation email. Check the address and try again.');
+          ? t('Please wait a few minutes before requesting another confirmation email.',
+              'ሌላ የማረጋገጫ ኢሜይል ከመጠየቅዎ በፊት እባክዎ ጥቂት ደቂቃዎች ይጠብቁ።')
+          : t('We could not send a confirmation email. Check the address and try again.',
+              'የማረጋገጫ ኢሜይል መላክ አልተቻለም። አድራሻውን አረጋግጠው እንደገና ይሞክሩ።'));
         return;
       }
-      setResendMessage(`Confirmation email sent to ${targetEmail}. Check your inbox and spam folder.`);
+      setResendMessage(t(`Confirmation email sent to ${targetEmail}. Check your inbox and spam folder.`,
+                         `የማረጋገጫ ኢሜይል ወደ ${targetEmail} ተልኳል። የገቢ መልእክት ሳጥንዎን እና አይፈለጌ (spam) ማህደሩን ይመልከቱ።`));
     } catch {
-      setError('We could not send a confirmation email. Please try again shortly.');
+      setError(t('We could not send a confirmation email. Please try again shortly.',
+                 'የማረጋገጫ ኢሜይል መላክ አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።'));
     } finally {
       setResendLoading(false);
     }
@@ -159,8 +197,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ? 'የይለፍ ቃል መቀየሪያ ሊንክ ወደ ኢሜይልዎ ተልኳል።'
           : 'Password reset link sent to your email.'
       );
-    } catch (err: any) {
-      setError(err?.message || 'Could not send reset email');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'We couldn’t send a reset email. Please try again shortly.',
+        am: 'የይለፍ ቃል መቀየሪያ ኢሜይል መላክ አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።',
+      }));
     } finally {
       setResetLoading(false);
     }
@@ -196,7 +237,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
 
         if (signUpError) {
-          setError(signUpError.message);
+          setError(friendlyAuthError(signUpError, isAmharic, {
+            en: 'We couldn’t create your account. Please try again.',
+            am: 'መለያዎን መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+          }));
+          return;
+        }
+
+        // Supabase answers a sign-up for an existing account with a user that has
+        // no identities (and sends no email), so the account is not revealed.
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          switchMode('signin');
+          setError(
+            isAmharic
+              ? 'በዚህ ኢሜይል መለያ ቀድሞ ሊኖር ይችላል። ይግቡ፣ ወይም የይለፍ ቃልዎን ከረሱ “የይለፍ ቃል ረሱ?” የሚለውን ይጫኑ።'
+              : 'An account may already exist for this email. Sign in, or use “Forgot password?” if you don’t remember it.'
+          );
           return;
         }
 
@@ -217,10 +273,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         if (signInError) {
           if (signInError.message.toLowerCase().includes('email not confirmed')) {
-            setError('Please verify your email before signing in. You can request a new confirmation link below.');
+            setError(t('Please verify your email before signing in. You can request a new confirmation link below.',
+                       'ከመግባትዎ በፊት እባክዎ ኢሜይልዎን ያረጋግጡ። ከታች አዲስ የማረጋገጫ ሊንክ መጠየቅ ይችላሉ።'));
             setPendingEmail(email.trim());
           } else {
-            setError('We could not sign you in. Check your email and password and try again.');
+            setError(t('We could not sign you in. Check your email and password and try again.',
+                       'መግባት አልተቻለም። ኢሜይልዎን እና የይለፍ ቃልዎን አረጋግጠው እንደገና ይሞክሩ።'));
           }
           return;
         }
@@ -232,8 +290,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onShowToast(isAmharic ? `እንኳን ደህና መጡ፣ ${displayName}!` : `Welcome back, ${displayName}!`);
         onClose();
       }
-    } catch (err: any) {
-      setError(err?.message || 'Something went wrong');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'Something went wrong. Please try again.',
+        am: 'ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።',
+      }));
     } finally {
       setLoading(false);
     }
@@ -252,11 +313,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       if (oauthError) {
-        setError(oauthError.message);
+        setError(friendlyAuthError(oauthError, isAmharic, {
+          en: 'We couldn’t start Google sign-in. Please try again.',
+          am: 'በGoogle መግባት መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+        }));
         setLoading(false);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Could not start Google sign-in');
+    } catch (err) {
+      setError(friendlyAuthError(err, isAmharic, {
+        en: 'We couldn’t start Google sign-in. Please try again.',
+        am: 'በGoogle መግባት መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+      }));
       setLoading(false);
     }
   };
@@ -394,7 +461,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               />
               <button
                 type="button"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-label={showPassword ? t('Hide password', 'የይለፍ ቃሉን ደብቅ') : t('Show password', 'የይለፍ ቃሉን አሳይ')}
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-theme-subtle hover:text-theme-main cursor-pointer"
               >
@@ -428,28 +495,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           {confirmationError && (
             <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2">
-              <p className="text-xs text-amber-800 dark:text-amber-300">{confirmationError}</p>
+              <p className="text-xs text-amber-800 dark:text-amber-300">
+                {t('This confirmation link is invalid or has expired. You can request a new link or sign in.',
+                   'ይህ የማረጋገጫ ሊንክ ትክክል አይደለም ወይም ጊዜው አልፏል። አዲስ ሊንክ መጠየቅ ወይም መግባት ይችላሉ።')}
+              </p>
               {pendingEmail ? (
                 <button type="button" disabled={resendLoading} onClick={handleResendConfirmation} className="text-xs text-theme-accent hover:underline disabled:opacity-60">
-                  {resendLoading ? 'Sending…' : 'Resend confirmation email'}
+                  {resendLoading ? t('Sending…', 'በመላክ ላይ…') : t('Resend confirmation email', 'የማረጋገጫ ኢሜይሉን እንደገና ላክ')}
                 </button>
               ) : (
-                <p className="text-xs text-theme-muted">Enter the account email below, then use the resend option after this message.</p>
+                <p className="text-xs text-theme-muted">{t('Enter the account email below, then use the resend option after this message.', 'የመለያውን ኢሜይል ከታች ያስገቡ፣ ከዚያ እንደገና መላኪያውን ይጠቀሙ።')}</p>
               )}
-              <button type="button" onClick={() => { setConfirmationError(null); setAuthMode('signin'); }} className="block text-xs text-theme-accent hover:underline">Continue to sign in</button>
+              <button type="button" onClick={() => { setConfirmationError(null); setAuthMode('signin'); }} className="block text-xs text-theme-accent hover:underline">{t('Continue to sign in', 'ወደ መግቢያ ይቀጥሉ')}</button>
             </div>
           )}
 
           {pendingEmail && !confirmationError && (
             <div className="p-4 rounded-xl bg-theme-subtle border border-theme space-y-3">
-              <h3 className="text-sm font-semibold text-theme-main">Check your email</h3>
-              <p className="text-xs text-theme-muted">We created your account for <strong className="text-theme-main">{pendingEmail}</strong>. Click the confirmation link in the email to sign in to Sophia.</p>
+              <h3 className="text-sm font-semibold text-theme-main">{t('Check your email', 'ኢሜይልዎን ይመልከቱ')}</h3>
+              <p className="text-xs text-theme-muted">
+                {isAmharic ? (
+                  <>ለ<strong className="text-theme-main">{pendingEmail}</strong> መለያ ፈጥረናል። ወደ አትሮንስ ለመግባት በኢሜይሉ ውስጥ ያለውን የማረጋገጫ ሊንክ ይጫኑ።</>
+                ) : (
+                  <>We created your account for <strong className="text-theme-main">{pendingEmail}</strong>. Click the confirmation link in the email to sign in to Atrons.</>
+                )}
+              </p>
               {resendMessage && <p className="text-xs text-green-700 dark:text-green-400">{resendMessage}</p>}
               {error && <p className="text-xs text-red-700 dark:text-red-400">{error}</p>}
               <button type="button" disabled={resendLoading} onClick={handleResendConfirmation} className="w-full py-2 rounded-lg bg-theme-main text-theme-surface text-xs font-semibold disabled:opacity-60">
-                {resendLoading ? 'Sending…' : 'Resend confirmation email'}
+                {resendLoading ? t('Sending…', 'በመላክ ላይ…') : t('Resend confirmation email', 'የማረጋገጫ ኢሜይሉን እንደገና ላክ')}
               </button>
-              <button type="button" onClick={() => { setPendingEmail(null); setError(null); setAuthMode('signin'); setPassphrase(''); }} className="w-full py-2 text-xs text-theme-accent hover:underline">Return to sign in</button>
+              <button type="button" onClick={() => { setPendingEmail(null); setError(null); setAuthMode('signin'); setPassphrase(''); }} className="w-full py-2 text-xs text-theme-accent hover:underline">{t('Return to sign in', 'ወደ መግቢያ ይመለሱ')}</button>
             </div>
           )}
 
@@ -472,7 +548,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span>{isAmharic ? 'በመጫን ላይ...' : 'Loading...'}</span>
               </>
             ) : authMode === 'signin' ? (
-              isAmharic ? 'ወደ ሶፊያ ግባ' : 'Sign In to Sophia'
+              isAmharic ? 'ወደ አትሮንስ ግባ' : 'Sign In to Atrons'
             ) : isAmharic ? (
               'መለያ ፍጠር'
             ) : (
