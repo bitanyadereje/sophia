@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { validateImageFile } from '../../lib/imageUpload';
 import { UserProfile } from '../../types';
 
 export interface ProfileContributionStats {
@@ -94,8 +95,9 @@ export const updateProfile = async (
 };
 
 export const uploadAvatar = async (userId: string, file: File): Promise<string> => {
-  const extension = file.name.split('.').pop();
-  const path = `${userId}-${Date.now()}.${extension}`;
+  const extension = validateImageFile(file);
+  // Each user uploads into their own folder; storage policies enforce this.
+  const path = `${userId}/${Date.now()}.${extension}`;
 
   const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file);
   if (uploadError) throw uploadError;

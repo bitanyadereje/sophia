@@ -315,7 +315,7 @@ export const App: React.FC = () => {
       showToast('Profile picture updated!');
     } catch (error: any) {
       console.error('Upload failed:', error);
-      showToast('Failed to upload image');
+      showToast(error?.message || 'Failed to upload image');
     }
   };
 

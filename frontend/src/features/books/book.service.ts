@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { validateImageFile } from '../../lib/imageUpload';
 import { Book } from '../../types';
 
 export type BookInput = {
@@ -24,7 +25,7 @@ const normalizeBookText = (value: string | null | undefined) =>
 const escapeIlike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
 
 const uploadCoverPhoto = async (file: File, userId: string): Promise<{ publicUrl: string; path: string }> => {
-  const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const extension = validateImageFile(file);
   const path = `${userId}/${crypto.randomUUID()}.${extension}`;
   const { error } = await supabase.storage.from(COVER_BUCKET).upload(path, file, { upsert: false });
   if (error) throw error;
