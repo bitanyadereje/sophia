@@ -213,7 +213,34 @@ export const updateAccountPassword = async (newPassword: string): Promise<void> 
   if (error) throw error;
 };
 
+// Best effort: storage files can only be removed through the Storage API,
+// not from SQL, so clear the user's avatars before deleting the account.
+// Book covers stay, because the books they belong to stay in the catalogue.
+const removeOwnAvatarFiles = async (userId: string): Promise<void> => {
+  try {
+    const bucket = supabase.storage.from('avatars');
+    const [inFolder, legacy] = await Promise.all([
+      bucket.list(userId, { limit: 100 }),
+      bucket.list('', { limit: 100, search: `${userId}-` }),
+    ]);
+    const paths = [
+      ...(inFolder.data ?? []).map((file) => `${userId}/${file.name}`),
+      ...(legacy.data ?? [])
+        .filter((file) => file.name.startsWith(`${userId}-`))
+        .map((file) => file.name),
+    ];
+    if (paths.length > 0) await bucket.remove(paths);
+  } catch (error) {
+    console.warn('Could not remove avatar files before account deletion:', error);
+  }
+};
+
 export const deleteOwnAccount = async (): Promise<void> => {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (user) await removeOwnAvatarFiles(user.id);
+
   const { error } = await supabase.rpc('delete_own_account');
   if (error) throw error;
 };
