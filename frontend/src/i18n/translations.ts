@@ -340,7 +340,7 @@ export const translations: Record<Language, Translations> = {
     'paths.completed': 'Completed',
 
     // Profile
-    'profile.title': 'Reader Atrons Profile',
+    'profile.title': 'Reader Profile',
     'profile.annualGoal': 'Annual Reading Goal',
     'profile.booksRead': 'Books Read',
     'profile.notesRecorded': 'Notes Recorded',
@@ -524,7 +524,7 @@ export const translations: Record<Language, Translations> = {
     'paths.completed': 'ተጠናቋል',
 
     // Profile
-    'profile.title': 'የአንባቢ አትሮንስ መገለጫ',
+    'profile.title': 'የአንባቢ መገለጫ',
     'profile.annualGoal': 'ዓመታዊ የንባብ ግብ',
     'profile.booksRead': 'የተነበቡ መጻሕፍት',
     'profile.notesRecorded': 'የተመዘገቡ ማስታወሻዎች',
