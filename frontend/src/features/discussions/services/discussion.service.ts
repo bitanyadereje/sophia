@@ -378,3 +378,28 @@ export const setDiscussionPostHidden = async (postId: string, hidden: boolean): 
   if (error) throw error;
   if (!data) throw new Error('Only admins can hide or unhide posts.');
 };
+
+export interface HiddenDiscussionPost {
+  id: string;
+  title: string | null;
+  content: string;
+  parent_id: string | null;
+  book_id: string | null;
+  created_at: string;
+  author: { name: string | null; username: string | null } | null;
+}
+
+// Admin only: hidden posts, newest first, for the moderation queue.
+export const loadHiddenDiscussionPosts = async (): Promise<HiddenDiscussionPost[]> => {
+  const { data, error } = await supabase
+    .from('discussion_posts')
+    .select(
+      'id, title, content, parent_id, book_id, created_at, author:profiles!discussion_posts_author_id_fkey(name, username)',
+    )
+    .eq('is_moderated', true)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as HiddenDiscussionPost[];
+};

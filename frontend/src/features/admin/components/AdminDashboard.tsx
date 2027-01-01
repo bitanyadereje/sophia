@@ -32,8 +32,9 @@ import {
   setPathReview
 } from '../admin.service';
 import { loadReadingPathBooks } from '../../reading-paths/path.service';
+import { ModerationPanel } from './ModerationPanel';
 
-type Tab = 'review' | 'paths' | 'books' | 'admins';
+type Tab = 'review' | 'paths' | 'books' | 'moderation' | 'admins';
 type QueueFilter = 'all' | 'book' | 'path';
 type AdminPathRecord = ReadingPath & { rejection_note?: string | null };
 type QueueItem =
@@ -593,6 +594,11 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, isLoading = f
           active={tab === 'books'}
           onClick={() => setTab('books')}
           label={`Book catalogue (${books.length})`}
+        />
+        <TabButton
+          active={tab === 'moderation'}
+          onClick={() => setTab('moderation')}
+          label="Moderation"
         />
         <TabButton
           active={tab === 'admins'}
@@ -1235,6 +1241,10 @@ export const AdminDashboard: React.FC<Props> = ({ userId, profile, isLoading = f
       {/* =================================================================== */}
       {/* TAB 4: ADMINS (profiles.role === 'admin')                           */}
       {/* =================================================================== */}
+      {tab === 'moderation' && (
+        <ModerationPanel enabled={Boolean(userId && isAdmin)} onShowToast={onShowToast} />
+      )}
+
       {tab === 'admins' && (
         <section className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
